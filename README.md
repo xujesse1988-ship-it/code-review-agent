@@ -1,26 +1,42 @@
-# Code Review Agent（LangGraph + MCP + Tree-sitter）
+# Code Review Agent（LangGraph + MCP + Tree-sitter + Skill + Hybrid RAG + Critic）
 
-面向研发效能的 AI Code Review Agent 系统（Week 1 骨架：双 MCP Server + AST 跨文件上下文 + LangGraph 并发审查流）。
+面向研发效能的 AI Code Review Agent 系统。
 
 ## 架构概览
 
-- **Git MCP Server** (`src/code_review_agent/mcp_servers/git_server.py`)：提供 `get_changed_files`、`get_file_diff`、`read_file_lines`、`get_recent_commits`（带路径越界防护与输出截断）。
-- **Code-Intel MCP Server** (`src/code_review_agent/mcp_servers/code_intel_server.py`)：基于 **Tree-sitter Python AST** 提供 `extract_file_symbols`、`find_symbol_definition`、`find_symbol_references`（跳过注释/字符串，精准返回调用点与所在函数上下文）。
-- **Hybrid 审查架构（LangGraph + 节点内按需 MCP 探索 Loop）** (`src/code_review_agent/agent/graph.py`)：
-  - 外层由 LangGraph 编排 `collect_diff` → `Send` 动态并发 `review_file` → `verifier` 去重降噪 + `MemorySaver` Checkpointer；
-  - 内层在每个 `review_file` 节点中嵌入受限步数（`MAX_EXPLORE_STEPS=4`）的 ReAct Loop，LLM 可按需调用 MCP 工具跨文件查阅被调函数定义、上游调用方、任意关联文件与提交历史（自动隐藏并服务端注入受信任 `repo_path`）。
+```mermaid
+flowchart TD
+    S(["START"]) --> C["collect_diff (git-mcp)"]
+    C --> T["triage_files (跳过极小 __init__.py / 纯注释 / 空 Diff)"]
+    T -. "Send 动态并发 + Semaphore 限流" .-> R["review_file (Hybrid 节点)"]
+    subgraph Hybrid["review_file 节点内部"]
+        SK["渐进式 Skill 路由"] --> L["受限 ReAct Loop (max_steps=4)"]
+        KB["Hybrid RAG (BM25 + Dense Vector + RRF)"] --> L
+        L <-->|"按需跨文件探索 + PR 级缓存"| MCP["Git MCP / Tree-sitter Code-Intel MCP"]
+    end
+    R --> V["verifier (L1 硬规则去重降噪 + L2 Critic LLM 反方证伪)"]
+    V --> E(["END"])
+```
+
+### 核心模块
+- **双 MCP Server**：[git_server.py](src/code_review_agent/mcp_servers/git_server.py)（Git Diff/读取/提交历史，带路径越界防护与截断）+ [code_intel_server.py](src/code_review_agent/mcp_servers/code_intel_server.py)（Tree-sitter Python AST 符号定义与跨文件引用）。
+- **MCP Client Bridge**：[mcp_bridge.py](src/code_review_agent/agent/mcp_bridge.py)（动态 OpenAI Tool Schema 转换、`repo_path` 服务端安全注入、PR 级只读调用缓存）。
+- **渐进式 Skill 体系**：`skills/` + [loader.py](src/code_review_agent/skills/loader.py)（启动仅加载 Frontmatter 元数据，按文件类型与 Diff 特征动态加载 Top-2 领域 Skill，内置并发安全、I/O 可靠性、安全校验与 C++/嵌入式控制 4 套 Skill）。
+- **Hybrid RAG 知识库**：`knowledge_base/` + [knowledge_base.py](src/code_review_agent/rag/knowledge_base.py)（代码标识符感知分词 + Okapi BM25 + 本地稠密特征向量 + RRF 融合排序）。
+- **Hybrid LangGraph + 两级 Verifier**：[graph.py](src/code_review_agent/agent/graph.py)（前置 Triage 过滤、并发限流、节点内按需 MCP 探索 Loop、L1 规则门控 + L2 对抗式 Critic LLM 证伪）。
+- **CI/CD 集成**：[.github/workflows/ai-code-review.yml](.github/workflows/ai-code-review.yml)（PR 触发自动审查并回写 Markdown 报告）。
 
 ## 快速运行
 
 ```bash
 cd code-review-agent
-
-# 如需使用真实模型，复制并配置 .env（不配置则自动运行 Mock 模式）
 cp .env.example .env
 
-# 审查任意 Git 仓库最近一次提交（HEAD~1..HEAD）
-uv run python -m code_review_agent.cli /path/to/git/repo --base HEAD~1 --head HEAD
+# 审查最近一次提交并导出 Markdown / JSON 报告
+uv run python -m code_review_agent.cli . --base HEAD~1 --head HEAD \
+  --output-md review_report.md \
+  --output-json review_report.json
 
-# 或审查工作区未提交的变更
-uv run python -m code_review_agent.cli /path/to/git/repo --base WORKTREE
+# 关闭 L2 Critic（用于与完整版做消融实验对比）
+uv run python -m code_review_agent.cli . --base HEAD~1 --head HEAD --no-critic
 ```
