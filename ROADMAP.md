@@ -37,12 +37,12 @@ flowchart TD
 
 ### 1.3 分阶段路线图总览
 
-| 阶段 | 优先级 | 主题 | 核心产出 | 预计周期 |
-| :--- | :---: | :--- | :--- | :---: |
-| **Phase 1** | **P0** | 精准度跃升、异构交叉验证与风险分级 | 多模型路由层、证据化异构审验（模式 A/B）、L0/L1/L2 Risk Classifier、PR Explainer、Hunk 动态上下文 | 1–2 周 |
-| **Phase 2** | **P1** | 多视角/双模型专审与多语言底座 | L2 双异构并行猎杀（模式 C）+ 函数级语义聚类、独立 Security Pass、跨文件审查、静态前置层、C++ Tree-sitter | 2–3 周 |
-| **Phase 3** | **P1** | 持续增量审查与 CI 门禁闭环 | Inline Comments + Check Run 阻断、Commit 增量审查与自动消警、Dismiss 指令、Auto-Fix 熔断 | 2–3 周 |
-| **Phase 4** | **P2** | 数据飞轮与组织记忆闭环 | 仓库级 `REVIEW_RULES.md`、误报负样本抑制、Revert 漏报回溯、业务护栏观测看板 | 持续演进 |
+| 阶段 | 优先级 | 状态 | 主题 | 核心产出 | 预计周期 |
+| :--- | :---: | :---: | :--- | :--- | :---: |
+| **Phase 1** | **P0** | ✅ 已完成 | 精准度跃升、异构交叉验证与风险分级 | 多模型路由层、证据化异构审验（模式 A/B）、L0/L1/L2 Risk Classifier、PR Explainer、Hunk 动态上下文 | 1–2 周 |
+| **Phase 2** | **P1** | ✅ 已完成 | 多视角/双模型专审与多语言底座 | L2 双异构并行猎杀（模式 C）+ 函数级/跨文件语义聚类、独立 Security Pass、跨文件审查、静态前置层、C++ Tree-sitter + 倒排索引 | 2–3 周 |
+| **Phase 3** | **P1** | ⏳ 待推进 | 持续增量审查与 CI 门禁闭环 | Inline Comments + Check Run 阻断、Commit 增量审查与自动消警、Dismiss 指令、Auto-Fix 熔断 | 2–3 周 |
+| **Phase 4** | **P2** | ⏳ 待推进 | 数据飞轮与组织记忆闭环 | 仓库级 `REVIEW_RULES.md`、误报负样本抑制、Revert 漏报回溯、业务护栏观测看板 | 持续演进 |
 
 ---
 

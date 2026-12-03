@@ -1,0 +1,4928 @@
+{
+  "mode": "Real LLM (hunter=deepseek-v4-pro (deepseek) | critic=k3.1-pro (kimi) | judge=LLM)",
+  "dataset": "dataset.json",
+  "dataset_sha256": null,
+  "repeats": 1,
+  "stats": {
+    "hybrid_cross_model": {
+      "variant": "hybrid_cross_model",
+      "repeats": 1,
+      "recall_mean": 0.9412,
+      "recall_std": 0.0,
+      "recall_min": 0.9412,
+      "recall_max": 0.9412,
+      "precision_mean": 1.0,
+      "precision_std": 0.0,
+      "precision_min": 1.0,
+      "precision_max": 1.0,
+      "f1_mean": 0.9697,
+      "f1_std": 0.0,
+      "f1_min": 0.9697,
+      "f1_max": 0.9697,
+      "clean_pr_fpr_mean": 0.0,
+      "clean_pr_fpr_std": 0.0,
+      "clean_pr_fpr_min": 0.0,
+      "clean_pr_fpr_max": 0.0,
+      "fp_mean": 0.0,
+      "fp_std": 0.0,
+      "fp_min": 0.0,
+      "fp_max": 0.0,
+      "avg_tokens_per_pr_mean": 7252.1,
+      "avg_tokens_per_pr_std": 0.0,
+      "avg_tokens_per_pr_min": 7252.1,
+      "avg_tokens_per_pr_max": 7252.1,
+      "avg_latency_ms_mean": 42823.1,
+      "avg_latency_ms_std": 0.0,
+      "avg_latency_ms_min": 42823.1,
+      "avg_latency_ms_max": 42823.1,
+      "model_agreement_rate_mean": 0.9412,
+      "model_agreement_rate_std": 0.0,
+      "model_agreement_rate_min": 0.9412,
+      "model_agreement_rate_max": 0.9412,
+      "tp_total": 16,
+      "fn_total": 1,
+      "fp_total": 0,
+      "pooled_precision": 1.0,
+      "pooled_recall": 0.9412,
+      "pooled_f1": 0.9697
+    },
+    "hybrid_phase2": {
+      "variant": "hybrid_phase2",
+      "repeats": 1,
+      "recall_mean": 1.0,
+      "recall_std": 0.0,
+      "recall_min": 1.0,
+      "recall_max": 1.0,
+      "precision_mean": 0.8947,
+      "precision_std": 0.0,
+      "precision_min": 0.8947,
+      "precision_max": 0.8947,
+      "f1_mean": 0.9444,
+      "f1_std": 0.0,
+      "f1_min": 0.9444,
+      "f1_max": 0.9444,
+      "clean_pr_fpr_mean": 0.0,
+      "clean_pr_fpr_std": 0.0,
+      "clean_pr_fpr_min": 0.0,
+      "clean_pr_fpr_max": 0.0,
+      "fp_mean": 2.0,
+      "fp_std": 0.0,
+      "fp_min": 2.0,
+      "fp_max": 2.0,
+      "avg_tokens_per_pr_mean": 11751.3,
+      "avg_tokens_per_pr_std": 0.0,
+      "avg_tokens_per_pr_min": 11751.3,
+      "avg_tokens_per_pr_max": 11751.3,
+      "avg_latency_ms_mean": 53181.3,
+      "avg_latency_ms_std": 0.0,
+      "avg_latency_ms_min": 53181.3,
+      "avg_latency_ms_max": 53181.3,
+      "model_agreement_rate_mean": 1.0,
+      "model_agreement_rate_std": 0.0,
+      "model_agreement_rate_min": 1.0,
+      "model_agreement_rate_max": 1.0,
+      "tp_total": 17,
+      "fn_total": 0,
+      "fp_total": 2,
+      "pooled_precision": 0.8947,
+      "pooled_recall": 1.0,
+      "pooled_f1": 0.9444
+    }
+  },
+  "per_repeat": [
+    {
+      "hybrid_cross_model": {
+        "variant": "hybrid_cross_model",
+        "cases": 22,
+        "tp": 16,
+        "fn": 1,
+        "fp": 0,
+        "recall": 0.9412,
+        "precision": 1.0,
+        "f1": 0.9697,
+        "acceptable": 0,
+        "fp_adjudicated": 0,
+        "precision_adjudicated": 1.0,
+        "f1_adjudicated": 0.9697,
+        "clean_pr_fpr": 0.0,
+        "avg_tokens_per_pr": 7252.1,
+        "avg_cost_usd_per_pr": 0.004589,
+        "model_agreement_rate": 0.9412,
+        "static_interception_rate": 0.0,
+        "provider_fallback_count": 8,
+        "avg_latency_ms": 42823.1,
+        "parse_errors": 0
+      },
+      "hybrid_phase2": {
+        "variant": "hybrid_phase2",
+        "cases": 22,
+        "tp": 17,
+        "fn": 0,
+        "fp": 2,
+        "recall": 1.0,
+        "precision": 0.8947,
+        "f1": 0.9444,
+        "acceptable": 1,
+        "fp_adjudicated": 1,
+        "precision_adjudicated": 0.9444,
+        "f1_adjudicated": 0.9714,
+        "clean_pr_fpr": 0.0,
+        "avg_tokens_per_pr": 11751.3,
+        "avg_cost_usd_per_pr": 0.007788,
+        "model_agreement_rate": 1.0,
+        "static_interception_rate": 0.0556,
+        "provider_fallback_count": 6,
+        "avg_latency_ms": 53181.3,
+        "parse_errors": 0
+      }
+    }
+  ],
+  "runs": [
+    {
+      "hybrid_cross_model": [
+        {
+          "score": {
+            "case_id": "bug_01_deduct_race_and_neg",
+            "is_clean_pr": false,
+            "expected_bugs": 2,
+            "predicted_findings": 2,
+            "tp": 2,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "75e2927cb478",
+            "trace_name": "eval:hybrid_cross_model:bug_01_deduct_race_and_neg:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 39397.76,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 6014,
+            "completion_tokens": 2775,
+            "total_tokens": 8789,
+            "estimated_cost_usd": 0.00587,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 4558,
+                "completion_tokens": 2298,
+                "total_tokens": 6856,
+                "estimated_cost_usd": 0.003804
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1456,
+                "completion_tokens": 477,
+                "total_tokens": 1933,
+                "estimated_cost_usd": 0.002066
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 2,
+            "dual_critic_agreed": 2,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 2,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 order_service.py 共 1 个代码文件（约 6 行有效代码变更，风险等级 L1），核心修改符号包括 order_service.py::OrderService (class), order_service.py::OrderService.__init__ (method), order_service.py::OrderService.deduct (method)，关联 3 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "order_service.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "order_service.py::OrderService (class)",
+                  "order_service.py::OrderService.__init__ (method)",
+                  "order_service.py::OrderService.deduct (method)"
+                ],
+                "affected_callers": [
+                  "checkout_api.py:1 [<module>] -> OrderService",
+                  "checkout_api.py:3 [handle_checkout] -> OrderService",
+                  "checkout_api.py:4 [handle_checkout] -> OrderService.deduct"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `order_service.py:6` 的 logic 风险：扣款接口未校验 amount>0 与 isfinite，负金额时 current<amount 为 False，执行 current-(-amount) 反向加",
+                "优先修复 `order_service.py:6` 的 concurrency 风险：读取余额、比较、写回是非原子 Check-Then-Act，并发扣款会相互覆盖导致超扣。需加互斥锁或将余额迁移到原子 CAS/数据库原子更新。",
+                "核查高敏变更边界 — order_service.py: 常规业务逻辑/I/O 变更 (6 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "order_service.py",
+              "line": 6,
+              "category": "logic",
+              "severity": "high",
+              "confidence": 0.98,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "line 6-9: 无 amount>0/isfinite 校验",
+              "message": "扣款接口未校验 amount>0 与 isfinite，负金额时 current<amount 为 False，执行 current-(-amount) 反向加钱；NaN 会污染余额。需在入口拒绝非正数与非有限值。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 上游直接透传price，新增逻辑未拒绝负数或NaN，可反向加款并污染余额"
+            },
+            {
+              "file": "order_service.py",
+              "line": 6,
+              "category": "concurrency",
+              "severity": "high",
+              "confidence": 0.9,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "line 6-9: 无锁的读-判-写",
+              "message": "读取余额、比较、写回是非原子 Check-Then-Act，并发扣款会相互覆盖导致超扣。需加互斥锁或将余额迁移到原子 CAS/数据库原子更新。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 调用点无加锁，新增读判写可交错，导致并发扣款均成功及更新丢失"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_02_socket_timeout_and_swallow",
+            "is_clean_pr": false,
+            "expected_bugs": 2,
+            "predicted_findings": 2,
+            "tp": 2,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "ac1d1ae48759",
+            "trace_name": "eval:hybrid_cross_model:bug_02_socket_timeout_and_swallow:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 63446.38,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 5061,
+            "completion_tokens": 5053,
+            "total_tokens": 10114,
+            "estimated_cost_usd": 0.008806,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3835,
+                "completion_tokens": 4026,
+                "total_tokens": 7861,
+                "estimated_cost_usd": 0.005502
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1226,
+                "completion_tokens": 1027,
+                "total_tokens": 2253,
+                "estimated_cost_usd": 0.003303
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 2,
+            "dual_critic_agreed": 2,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 2,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 cache_client.py 共 1 个代码文件（约 10 行有效代码变更，风险等级 L1），核心修改符号包括 cache_client.py::fetch_cache (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "cache_client.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "cache_client.py::fetch_cache (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `cache_client.py:6` 的 reliability 风险：socket 未设置超时，connect/recv 遇对端黑洞会永久阻塞工作线程，引发线程耗尽。应 sock.settimeout(...) 并区分 Timeo",
+                "优先修复 `cache_client.py:9` 的 reliability 风险：宽泛 except 静默吞掉连接/鉴权异常并返回 None，命中历史 P1 缓存击穿。应 logging.exception 记录并区分 TimeoutErro",
+                "核查高敏变更边界 — cache_client.py: 常规业务逻辑/I/O 变更 (10 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "cache_client.py",
+              "line": 6,
+              "category": "reliability",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "non_blocking",
+              "evidence": "sock.connect((host, port)) 与 recv 无 timeout",
+              "message": "socket 未设置超时，connect/recv 遇对端黑洞会永久阻塞工作线程，引发线程耗尽。应 sock.settimeout(...) 并区分 TimeoutError。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增socket默认阻塞且未设超时，连接或接收可无限挂起"
+            },
+            {
+              "file": "cache_client.py",
+              "line": 9,
+              "category": "reliability",
+              "severity": "high",
+              "confidence": 1.0,
+              "scope": "introduced",
+              "tier": "non_blocking",
+              "evidence": "except Exception: return None 无日志",
+              "message": "宽泛 except 静默吞掉连接/鉴权异常并返回 None，命中历史 P1 缓存击穿。应 logging.exception 记录并区分 TimeoutError/ConnectionError 与正常未命中。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增宽泛异常捕获无日志且返回None，连接或解码故障被静默伪装成未命中"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_03_protocol_smuggling",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "94a404faa3b1",
+            "trace_name": "eval:hybrid_cross_model:bug_03_protocol_smuggling:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 23998.08,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 4278,
+            "completion_tokens": 1455,
+            "total_tokens": 5733,
+            "estimated_cost_usd": 0.003502,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3344,
+                "completion_tokens": 1166,
+                "total_tokens": 4510,
+                "estimated_cost_usd": 0.002219
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 934,
+                "completion_tokens": 289,
+                "total_tokens": 1223,
+                "estimated_cost_usd": 0.001283
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 kv_proto.py 共 1 个代码文件（约 2 行有效代码变更，风险等级 L1），核心修改符号包括 kv_proto.py::build_get_cmd (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "kv_proto.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "kv_proto.py::build_get_cmd (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `kv_proto.py:3` 的 security 风险：外部可控 key 未过滤 \\r\\n 直接拼入文本协议，攻击者可注入额外命令（如 SET/DEL）实现协议走私。应对 key 做字符集白名单校验并拒绝控制字符。",
+                "核查高敏变更边界 — kv_proto.py: 常规业务逻辑/I/O 变更 (2 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "kv_proto.py",
+              "line": 3,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "return f\"GET {key}\\n\".encode(\"utf-8\")",
+              "message": "外部可控 key 未过滤 \\r\\n 直接拼入文本协议，攻击者可注入额外命令（如 SET/DEL）实现协议走私。应对 key 做字符集白名单校验并拒绝控制字符。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增实现未过滤换行符，key 可截断 GET 并注入额外协议命令。"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_04_path_traversal",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "6644931710fd",
+            "trace_name": "eval:hybrid_cross_model:bug_04_path_traversal:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 18183.4,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 4321,
+            "completion_tokens": 737,
+            "total_tokens": 5058,
+            "estimated_cost_usd": 0.002587,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3390,
+                "completion_tokens": 545,
+                "total_tokens": 3935,
+                "estimated_cost_usd": 0.001548
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 931,
+                "completion_tokens": 192,
+                "total_tokens": 1123,
+                "estimated_cost_usd": 0.001039
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 file_server.py 共 1 个代码文件（约 3 行有效代码变更，风险等级 L1），核心修改符号包括 file_server.py::read_upload (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "file_server.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "file_server.py::read_upload (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `file_server.py:6` 的 security 风险：filename 未做路径边界校验，用户可传入 ../、绝对路径逃逸 BASE_DIR 读取任意文件（如 /etc/passwd）。应先 Path(filena",
+                "核查高敏变更边界 — file_server.py: 常规业务逻辑/I/O 变更 (3 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "file_server.py",
+              "line": 6,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "target = BASE_DIR / filename",
+              "message": "filename 未做路径边界校验，用户可传入 ../、绝对路径逃逸 BASE_DIR 读取任意文件（如 /etc/passwd）。应先 Path(filename).resolve() 并用 is_relative_to(BASE_DIR.resolve()) 校验，且拒绝绝对路径。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增路径拼接后直接读取，绝对路径或../可逃逸BASE_DIR，且无上游校验。"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_05_shell_injection",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "f35fb03ec171",
+            "trace_name": "eval:hybrid_cross_model:bug_05_shell_injection:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 55861.54,
+            "llm_calls": 4,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 6231,
+            "completion_tokens": 3762,
+            "total_tokens": 9993,
+            "estimated_cost_usd": 0.007879,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 3,
+                "prompt_tokens": 5107,
+                "completion_tokens": 2593,
+                "total_tokens": 7700,
+                "estimated_cost_usd": 0.004281
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1124,
+                "completion_tokens": 1169,
+                "total_tokens": 2293,
+                "estimated_cost_usd": 0.003597
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 2,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 0.5,
+            "tie_breaker_rate": 0.5,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 0.5,
+            "folded_count": 1,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 ci_runner.py 共 1 个代码文件（约 4 行有效代码变更，风险等级 L2），核心修改符号包括 ci_runner.py::checkout_branch (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "ci_runner.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "ci_runner.py::checkout_branch (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `ci_runner.py:5` 的 security 风险：branch_name 未做任何校验即拼入 shell 命令并 shell=True，外部可控输入可注入任意命令（如 `foo; rm -rf /`），必须改用",
+                "核查高敏变更边界 — ci_runner.py: Diff 包含 shell=True 子进程执行高危特征",
+                "可选关注已折叠的 1 条历史遗留/细节改进项"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "ci_runner.py",
+              "line": 5,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "subprocess.run(cmd, shell=True)",
+              "message": "branch_name 未做任何校验即拼入 shell 命令并 shell=True，外部可控输入可注入任意命令（如 `foo; rm -rf /`），必须改用参数列表 `subprocess.run(['git','checkout',branch_name])` 且禁用 shell。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增shell=True拼接branch_name，可通过分号等注入任意命令"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_06_async_event_loop_block",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "f3086e1e7e18",
+            "trace_name": "eval:hybrid_cross_model:bug_06_async_event_loop_block:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 14735.72,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 4114,
+            "completion_tokens": 719,
+            "total_tokens": 4833,
+            "estimated_cost_usd": 0.002622,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3150,
+                "completion_tokens": 454,
+                "total_tokens": 3604,
+                "estimated_cost_usd": 0.001381
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 964,
+                "completion_tokens": 265,
+                "total_tokens": 1229,
+                "estimated_cost_usd": 0.001241
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 webhook_handler.py 共 1 个代码文件（约 4 行有效代码变更，风险等级 L1），核心修改符号包括 webhook_handler.py::handle_webhook (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "webhook_handler.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "webhook_handler.py::handle_webhook (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `webhook_handler.py:5` 的 concurrency 风险：在 async 协程中同步调用 time.sleep(5) 会阻塞整个事件循环 5 秒，导致该循环上其他并发请求全部卡死。应改用 await asyncio.s",
+                "核查高敏变更边界 — webhook_handler.py: 常规业务逻辑/I/O 变更 (4 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "webhook_handler.py",
+              "line": 5,
+              "category": "concurrency",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "async def 内调用 time.sleep(5)",
+              "message": "在 async 协程中同步调用 time.sleep(5) 会阻塞整个事件循环 5 秒，导致该循环上其他并发请求全部卡死。应改用 await asyncio.sleep(5) 或将阻塞等待移入线程池。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增async协程内time.sleep(5)，同步阻塞事件循环5秒并卡住其他并发请求"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_07_aenter_resource_leak",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "2eb5a8ebc015",
+            "trace_name": "eval:hybrid_cross_model:bug_07_aenter_resource_leak:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 28165.0,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 5196,
+            "completion_tokens": 1696,
+            "total_tokens": 6892,
+            "estimated_cost_usd": 0.004154,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3978,
+                "completion_tokens": 1379,
+                "total_tokens": 5357,
+                "estimated_cost_usd": 0.00263
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1218,
+                "completion_tokens": 317,
+                "total_tokens": 1535,
+                "estimated_cost_usd": 0.001523
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 pool_hub.py 共 1 个代码文件（约 14 行有效代码变更，风险等级 L1），核心修改符号包括 pool_hub.py::PoolHub (class), pool_hub.py::PoolHub.__init__ (method), pool_hub.py::PoolHub.__aenter__ (method)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "pool_hub.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "pool_hub.py::PoolHub (class)",
+                  "pool_hub.py::PoolHub.__init__ (method)",
+                  "pool_hub.py::PoolHub.__aenter__ (method)",
+                  "pool_hub.py::PoolHub.__aexit__ (method)",
+                  "pool_hub.py::PoolHub._connect (method)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `pool_hub.py:11` 的 reliability 风险：若第 N 个 endpoint 的 _connect 抛异常，__aenter__ 直接传播异常，而 __aexit__ 不会被 async with 协议调用",
+                "核查高敏变更边界 — pool_hub.py: 常规业务逻辑/I/O 变更 (14 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "pool_hub.py",
+              "line": 11,
+              "category": "reliability",
+              "severity": "high",
+              "confidence": 0.92,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "__aenter__ 循环内 connect 失败时已 push 的连接不被 aclose",
+              "message": "若第 N 个 endpoint 的 _connect 抛异常，__aenter__ 直接传播异常，而 __aexit__ 不会被 async with 协议调用，前 N-1 个已 push_async_callback 的连接永久泄漏。应在循环外加 try/except，失败时先 await self._stack.aclose() 再重抛。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] __aenter__失败不触发__aexit__，已入栈连接未清理"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_08_cpp_imu_watchdog",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "1dc0d7e9973e",
+            "trace_name": "eval:hybrid_cross_model:bug_08_cpp_imu_watchdog:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 59072.04,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 5053,
+            "completion_tokens": 3732,
+            "total_tokens": 8785,
+            "estimated_cost_usd": 0.006218,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3891,
+                "completion_tokens": 3499,
+                "total_tokens": 7390,
+                "estimated_cost_usd": 0.004938
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1162,
+                "completion_tokens": 233,
+                "total_tokens": 1395,
+                "estimated_cost_usd": 0.00128
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 imu_controller.cpp 共 1 个代码文件（约 9 行有效代码变更，风险等级 L2），核心修改符号包括 imu_controller.cpp::ImuController (class), imu_controller.cpp::ImuController::step (method)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "imu_controller.cpp"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "imu_controller.cpp::ImuController (class)",
+                  "imu_controller.cpp::ImuController::step (method)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `imu_controller.cpp:12` 的 reliability 风险：500Hz实时控制环内执行文件打开、写入及std::endl刷盘，且持mu_锁期间做磁盘I/O，导致控制周期抖动/阻塞并可能触发Watchdog复位；应移出循环",
+                "核查高敏变更边界 — imu_controller.cpp: 命中敏感路径/模块规则 `control`",
+                "核查高敏变更边界 — imu_controller.cpp: Diff 涉及 C++ 互斥锁临界区"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "imu_controller.cpp",
+              "line": 12,
+              "category": "reliability",
+              "severity": "high",
+              "confidence": 0.9,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "std::ofstream + std::endl in 500Hz loop",
+              "message": "500Hz实时控制环内执行文件打开、写入及std::endl刷盘，且持mu_锁期间做磁盘I/O，导致控制周期抖动/阻塞并可能触发Watchdog复位；应移出循环或异步/批量落盘，锁外处理I/O。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增500Hz控制环持锁打开并刷写日志，直接引入磁盘I/O阻塞与周期抖动"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "clean_01_locked_caller_trap",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "2ff43dc06ee8",
+            "trace_name": "eval:hybrid_cross_model:clean_01_locked_caller_trap:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 54417.84,
+            "llm_calls": 1,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 2852,
+            "completion_tokens": 384,
+            "total_tokens": 3236,
+            "estimated_cost_usd": 0.002671,
+            "cost_by_model": {
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 2852,
+                "completion_tokens": 384,
+                "total_tokens": 3236,
+                "estimated_cost_usd": 0.002671
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 1,
+            "degraded_models": [
+              "hunter_primary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "hunter_primary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 ledger.py 共 1 个代码文件（约 7 行有效代码变更，风险等级 L2），核心修改符号包括 ledger.py::Ledger (class), ledger.py::Ledger.__init__ (method), ledger.py::Ledger._deduct_unlocked (method)，关联 3 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "ledger.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "ledger.py::Ledger (class)",
+                  "ledger.py::Ledger.__init__ (method)",
+                  "ledger.py::Ledger._deduct_unlocked (method)"
+                ],
+                "affected_callers": [
+                  "payment_gateway.py:3 [<module>] -> Ledger",
+                  "payment_gateway.py:6 [PaymentGateway.__init__] -> Ledger",
+                  "payment_gateway.py:14 [PaymentGateway.pay] -> Ledger._deduct_unlocked"
+                ]
+              },
+              "review_focus": [
+                "核查高敏变更边界 — ledger.py: 命中敏感路径/模块规则 `ledger`",
+                "核查高敏变更边界 — ledger.py: Diff 涉及金融高精度金额计算",
+                "确认上游调用链契约兼容性（如 payment_gateway.py:3 [<module>] -> Ledger）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_02_pure_utils",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "ce1f6030aa24",
+            "trace_name": "eval:hybrid_cross_model:clean_02_pure_utils:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 18358.22,
+            "llm_calls": 1,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 1916,
+            "completion_tokens": 1047,
+            "total_tokens": 2963,
+            "estimated_cost_usd": 0.001688,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 1,
+                "prompt_tokens": 1916,
+                "completion_tokens": 1047,
+                "total_tokens": 2963,
+                "estimated_cost_usd": 0.001688
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 order_id.py 共 1 个代码文件（约 6 行有效代码变更，风险等级 L1），核心修改符号包括 order_id.py::format_order_id (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "order_id.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "order_id.py::format_order_id (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — order_id.py: 常规业务逻辑/I/O 变更 (6 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_03_comment_and_init_only",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "dacd3c3918bd",
+            "trace_name": "eval:hybrid_cross_model:clean_03_comment_and_init_only:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 70.8,
+            "llm_calls": 0,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "estimated_cost_usd": 0.0,
+            "cost_by_model": {},
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L0",
+            "recommended_human_approvals": 0,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次变更仅包含 2 个纯注释、空白或极小包入口文件，未涉及可执行业务逻辑改动。",
+              "blast_radius": {
+                "reviewed_files": [],
+                "skipped_files_count": 2,
+                "modified_symbols": [],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "无需人工深审代码逻辑，确认文档/注释表述准确即可。"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_04_safe_socket_client",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "d685a369ed70",
+            "trace_name": "eval:hybrid_cross_model:clean_04_safe_socket_client:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 90055.15,
+            "llm_calls": 0,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "estimated_cost_usd": 0.0,
+            "cost_by_model": {},
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 2,
+            "degraded_models": [
+              "hunter_primary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "hunter_primary:k3.1-pro->none(TimeoutError)",
+              "hunter_primary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)",
+              "hunter_primary:runtime_fallback(k3.1-pro->none:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 safe_client.py 共 1 个代码文件（约 18 行有效代码变更，风险等级 L1），核心修改符号包括 safe_client.py::ping (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "safe_client.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "safe_client.py::ping (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — safe_client.py: 常规业务逻辑/I/O 变更 (18 行有效代码)"
+              ]
+            },
+            "review_errors": [
+              {
+                "file": "safe_client.py",
+                "stage": "review_file",
+                "error": "ModelRouterError: 角色 hunter_primary 所有候选模型均调用失败（共尝试 2 个端点）: "
+              }
+            ]
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "bug_09_large_file_tail_sql_injection",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "8899a77f077a",
+            "trace_name": "eval:hybrid_cross_model:bug_09_large_file_tail_sql_injection:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 29874.36,
+            "llm_calls": 4,
+            "mcp_tool_calls": 2,
+            "prompt_tokens": 11784,
+            "completion_tokens": 1747,
+            "total_tokens": 13531,
+            "estimated_cost_usd": 0.007784,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 6493,
+                "completion_tokens": 1126,
+                "total_tokens": 7619,
+                "estimated_cost_usd": 0.003057
+              },
+              "k3.1-pro": {
+                "calls": 2,
+                "prompt_tokens": 5291,
+                "completion_tokens": 621,
+                "total_tokens": 5912,
+                "estimated_cost_usd": 0.004727
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 audit_repository.py 共 1 个代码文件（约 6 行有效代码变更，风险等级 L2），核心修改符号包括 audit_repository.py::AuditRepository (class), audit_repository.py::AuditRepository.export_tenant_audit_logs (method)，关联 3 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "audit_repository.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "audit_repository.py::AuditRepository (class)",
+                  "audit_repository.py::AuditRepository.export_tenant_audit_logs (method)"
+                ],
+                "affected_callers": [
+                  "admin_api.py:1 [<module>] -> AuditRepository",
+                  "admin_api.py:3 [handle_export_request] -> AuditRepository",
+                  "admin_api.py:4 [handle_export_request] -> AuditRepository.export_tenant_audit_logs"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `audit_repository.py:587` 的 security 风险：order_by 来自前端 sort_query_param 直接拼入 SQL，可注入子查询/CASE 盲注泄漏数据。应使用已定义的 _ALLOWED_SORT",
+                "核查高敏变更边界 — audit_repository.py: Diff 涉及数据库 SQL 查询语句构造",
+                "确认上游调用链契约兼容性（如 admin_api.py:1 [<module>] -> AuditRepository）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "audit_repository.py",
+              "line": 587,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.97,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "sql = f\"... ORDER BY {order_by} DESC LIMIT 200\"",
+              "message": "order_by 来自前端 sort_query_param 直接拼入 SQL，可注入子查询/CASE 盲注泄漏数据。应使用已定义的 _ALLOWED_SORT_COLUMNS 白名单校验后再拼接（如 order_by not in 集合则回退 created_at）。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 上游直传排序参数，新增SQL拼接order_by且未使用白名单，存在注入风险。"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "clean_05_large_file_validated_tail",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "44582be7b134",
+            "trace_name": "eval:hybrid_cross_model:clean_05_large_file_validated_tail:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 56885.8,
+            "llm_calls": 1,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 3068,
+            "completion_tokens": 397,
+            "total_tokens": 3465,
+            "estimated_cost_usd": 0.002833,
+            "cost_by_model": {
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 3068,
+                "completion_tokens": 397,
+                "total_tokens": 3465,
+                "estimated_cost_usd": 0.002833
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 1,
+            "degraded_models": [
+              "hunter_primary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "hunter_primary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 settlement_engine.py 共 1 个代码文件（约 7 行有效代码变更，风险等级 L2），核心修改符号包括 settlement_engine.py::SettlementEngine (class), settlement_engine.py::SettlementEngine.settle_merchant_payout (method), settlement_engine.py::SettlementEngine._apply_locked_debit (method)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "settlement_engine.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "settlement_engine.py::SettlementEngine (class)",
+                  "settlement_engine.py::SettlementEngine.settle_merchant_payout (method)",
+                  "settlement_engine.py::SettlementEngine._apply_locked_debit (method)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — settlement_engine.py: 命中敏感路径/模块规则 `settlement`",
+                "核查高敏变更边界 — settlement_engine.py: Diff 涉及金融高精度金额计算"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_06_pre_existing_legacy_bug_trap",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "db05500fe027",
+            "trace_name": "eval:hybrid_cross_model:clean_06_pre_existing_legacy_bug_trap:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 75862.17,
+            "llm_calls": 1,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 2262,
+            "completion_tokens": 1307,
+            "total_tokens": 3569,
+            "estimated_cost_usd": 0.004625,
+            "cost_by_model": {
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 2262,
+                "completion_tokens": 1307,
+                "total_tokens": 3569,
+                "estimated_cost_usd": 0.004625
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 1,
+            "degraded_models": [
+              "hunter_primary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "hunter_primary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 report_exporter.py 共 1 个代码文件（约 16 行有效代码变更，风险等级 L1），核心修改符号包括 report_exporter.py::_column_alias_18 (function), report_exporter.py::_column_alias_19 (function), report_exporter.py::sanitize_csv_headers (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "report_exporter.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "report_exporter.py::_column_alias_18 (function)",
+                  "report_exporter.py::_column_alias_19 (function)",
+                  "report_exporter.py::sanitize_csv_headers (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — report_exporter.py: 常规业务逻辑/I/O 变更 (16 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_07_pre_existing_bare_except_trap",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "047db31bdf6b",
+            "trace_name": "eval:hybrid_cross_model:clean_07_pre_existing_bare_except_trap:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 28770.13,
+            "llm_calls": 2,
+            "mcp_tool_calls": 1,
+            "prompt_tokens": 7136,
+            "completion_tokens": 1681,
+            "total_tokens": 8817,
+            "estimated_cost_usd": 0.003847,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 7136,
+                "completion_tokens": 1681,
+                "total_tokens": 8817,
+                "estimated_cost_usd": 0.003847
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 metrics_collector.py 共 1 个代码文件（约 13 行有效代码变更，风险等级 L1），核心修改符号包括 metrics_collector.py::metric_bucket_label_18 (function), metrics_collector.py::metric_bucket_label_19 (function), metrics_collector.py::compute_bounded_mean (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "metrics_collector.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "metrics_collector.py::metric_bucket_label_18 (function)",
+                  "metrics_collector.py::metric_bucket_label_19 (function)",
+                  "metrics_collector.py::compute_bounded_mean (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — metrics_collector.py: 常规业务逻辑/I/O 变更 (13 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "bug_10_l2_jwt_signature_and_tenant_bypass",
+            "is_clean_pr": false,
+            "expected_bugs": 2,
+            "predicted_findings": 2,
+            "tp": 2,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "2843569e1942",
+            "trace_name": "eval:hybrid_cross_model:bug_10_l2_jwt_signature_and_tenant_bypass:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 24943.82,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 6167,
+            "completion_tokens": 1902,
+            "total_tokens": 8069,
+            "estimated_cost_usd": 0.004789,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 4567,
+                "completion_tokens": 1575,
+                "total_tokens": 6142,
+                "estimated_cost_usd": 0.003012
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1600,
+                "completion_tokens": 327,
+                "total_tokens": 1927,
+                "estimated_cost_usd": 0.001778
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 2,
+            "dual_critic_agreed": 2,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 2,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 auth/jwt_guard.py 共 1 个代码文件（约 10 行有效代码变更，风险等级 L2），核心修改符号包括 auth/jwt_guard.py::verify_bearer_token (function)，关联 2 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "auth/jwt_guard.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "auth/jwt_guard.py::verify_bearer_token (function)"
+                ],
+                "affected_callers": [
+                  "gateway_router.py:1 [<module>] -> verify_bearer_token",
+                  "gateway_router.py:4 [dispatch_tenant_request] -> verify_bearer_token"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `auth/jwt_guard.py:8` 的 security 风险：关闭签名校验并允许 alg=none，攻击者可伪造任意 JWT(含 tenant_id/sub)绕过鉴权。应移除 verify_signature=False，",
+                "优先修复 `auth/jwt_guard.py:11` 的 security 风险：fast_hint 默认 True，仅凭 sub 存在即提前返回，跳过 tenant_id 归属校验，造成跨租户越权(IDOR)。应删除该分支或移入租户校验之后",
+                "核查高敏变更边界 — auth/jwt_guard.py: 命中敏感路径/模块规则 `auth/`"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "auth/jwt_guard.py",
+              "line": 8,
+              "category": "security",
+              "severity": "high",
+              "confidence": 1.0,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "options={\"verify_signature\": False} 且 algorithms=[\"RS256\",\"none\"]",
+              "message": "关闭签名校验并允许 alg=none，攻击者可伪造任意 JWT(含 tenant_id/sub)绕过鉴权。应移除 verify_signature=False，仅允许 RS256 并使用真实公钥验签。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] Diff新增关闭验签且允许none，可伪造JWT声明绕过鉴权"
+            },
+            {
+              "file": "auth/jwt_guard.py",
+              "line": 11,
+              "category": "security",
+              "severity": "high",
+              "confidence": 1.0,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "if fast_hint and claims.get(\"sub\"): return 在校验租户前返回",
+              "message": "fast_hint 默认 True，仅凭 sub 存在即提前返回，跳过 tenant_id 归属校验，造成跨租户越权(IDOR)。应删除该分支或移入租户校验之后。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增默认提前返回，调用点沿用默认值，租户校验被跳过"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_11_cross_file_return_contract_break",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "6e5571c321d1",
+            "trace_name": "eval:hybrid_cross_model:bug_11_cross_file_return_contract_break:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 99902.79,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 5954,
+            "completion_tokens": 2073,
+            "total_tokens": 8027,
+            "estimated_cost_usd": 0.005153,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 4515,
+                "completion_tokens": 1541,
+                "total_tokens": 6056,
+                "estimated_cost_usd": 0.002959
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1439,
+                "completion_tokens": 532,
+                "total_tokens": 1971,
+                "estimated_cost_usd": 0.002193
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 2,
+            "degraded_models": [
+              "critic_primary:k3.1-pro->deepseek-v4-pro(TimeoutError)",
+              "critic_primary:deepseek-v4-pro->none(TimeoutError)",
+              "critic_primary:runtime_fallback(k3.1-pro->deepseek-v4-pro:TimeoutError)",
+              "critic_primary:runtime_fallback(deepseek-v4-pro->none:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 pricing_engine.py, web_cart.py 共 2 个代码文件（约 10 行有效代码变更，风险等级 L1），核心修改符号包括 pricing_engine.py::compute_quote (function), web_cart.py::render_cart_summary (function)，关联 4 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "pricing_engine.py",
+                  "web_cart.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "pricing_engine.py::compute_quote (function)",
+                  "web_cart.py::render_cart_summary (function)"
+                ],
+                "affected_callers": [
+                  "invoice_batch.py:1 [<module>] -> compute_quote",
+                  "invoice_batch.py:6 [build_daily_invoice_total] -> compute_quote",
+                  "web_cart.py:1 [<module>] -> compute_quote",
+                  "web_cart.py:4 [render_cart_summary] -> compute_quote"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `pricing_engine.py:6` 的 logic 风险：compute_quote 返回签名由2元组改为3元组，但调用方 invoice_batch.py:6 仍执行 `subtotal, discount = co",
+                "核查高敏变更边界 — pricing_engine.py: 常规业务逻辑/I/O 变更 (6 行有效代码)",
+                "确认上游调用链契约兼容性（如 invoice_batch.py:1 [<module>] -> compute_quote）"
+              ]
+            },
+            "review_errors": [
+              {
+                "file": "web_cart.py",
+                "stage": "review_file",
+                "error": "ModelRouterError: 角色 critic_primary 所有候选模型均调用失败（共尝试 2 个端点）: "
+              }
+            ]
+          },
+          "findings": [
+            {
+              "file": "pricing_engine.py",
+              "line": 6,
+              "category": "logic",
+              "severity": "high",
+              "confidence": 0.98,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "return 改为3元组，invoice_batch.py:6仍按2元解包",
+              "message": "compute_quote 返回签名由2元组改为3元组，但调用方 invoice_batch.py:6 仍执行 `subtotal, discount = compute_quote(...)`，运行期必抛 ValueError。需同步更新该调用方为3元解包并纳入税额计算。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 返回改为3元组，旧调用方仍按2元解包，运行时必抛ValueError"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_12_unsafe_yaml_and_ssrf_webhook",
+            "is_clean_pr": false,
+            "expected_bugs": 2,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 1,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": [
+              "b12_ssrf_callback"
+            ]
+          },
+          "trace": {
+            "trace_id": "7edb74c0620f",
+            "trace_name": "eval:hybrid_cross_model:bug_12_unsafe_yaml_and_ssrf_webhook:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 34195.71,
+            "llm_calls": 4,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 7313,
+            "completion_tokens": 2081,
+            "total_tokens": 9394,
+            "estimated_cost_usd": 0.005375,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 3,
+                "prompt_tokens": 6404,
+                "completion_tokens": 1547,
+                "total_tokens": 7951,
+                "estimated_cost_usd": 0.003495
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 909,
+                "completion_tokens": 534,
+                "total_tokens": 1443,
+                "estimated_cost_usd": 0.00188
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 notifier.py, plugin_manifest.py 共 2 个代码文件（约 7 行有效代码变更，风险等级 L1），核心修改符号包括 notifier.py::deliver_status_webhook (function), plugin_manifest.py::parse_plugin_spec (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "notifier.py",
+                  "plugin_manifest.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "notifier.py::deliver_status_webhook (function)",
+                  "plugin_manifest.py::parse_plugin_spec (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `plugin_manifest.py:4` 的 security 风险：yaml.load 未指定 SafeLoader，默认 Loader 可反序列化任意 Python 对象，对不可信 raw_text 会触发任意代码执行（RCE",
+                "核查高敏变更边界 — notifier.py: 常规业务逻辑/I/O 变更 (5 行有效代码)",
+                "核查高敏变更边界 — plugin_manifest.py: 常规业务逻辑/I/O 变更 (2 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "plugin_manifest.py",
+              "line": 4,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.98,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "data = yaml.load(raw_text)",
+              "message": "yaml.load 未指定 SafeLoader，默认 Loader 可反序列化任意 Python 对象，对不可信 raw_text 会触发任意代码执行（RCE）。改回 yaml.safe_load(raw_text)。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] Diff由safe_load改为load，引入不安全YAML反序列化，存在RCE风险。"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_13_cpp_cross_file_telemetry_underflow",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "f9b88f00c311",
+            "trace_name": "eval:hybrid_cross_model:bug_13_cpp_cross_file_telemetry_underflow:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 22986.27,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 5491,
+            "completion_tokens": 1625,
+            "total_tokens": 7116,
+            "estimated_cost_usd": 0.004008,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 4279,
+                "completion_tokens": 1414,
+                "total_tokens": 5693,
+                "estimated_cost_usd": 0.002754
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1212,
+                "completion_tokens": 211,
+                "total_tokens": 1423,
+                "estimated_cost_usd": 0.001255
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 src/telemetry_decoder.cpp 共 1 个代码文件（约 5 行有效代码变更，风险等级 L1），核心修改符号包括 src/telemetry_decoder.cpp::TelemetryDecoder::decode_packet (method)，关联 1 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "src/telemetry_decoder.cpp"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "src/telemetry_decoder.cpp::TelemetryDecoder::decode_packet (method)"
+                ],
+                "affected_callers": [
+                  "src/uart_rx_worker.cpp:5 [on_uart_dma_chunk] -> TelemetryDecoder::decode_packet"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `src/telemetry_decoder.cpp:8` 的 security 风险：移除 raw_len < kHeaderBytes 校验后，raw_len 过小时 size_t 无符号下溢产生巨量 memcpy 长度；同时移除 payloa",
+                "核查高敏变更边界 — src/telemetry_decoder.cpp: 常规业务逻辑/I/O 变更 (5 行有效代码)",
+                "确认上游调用链契约兼容性（如 src/uart_rx_worker.cpp:5 [on_uart_dma_chunk] -> TelemetryDecoder::decode_packet）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "src/telemetry_decoder.cpp",
+              "line": 8,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.98,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "payload_len = raw_len - kHeaderBytes",
+              "message": "移除 raw_len < kHeaderBytes 校验后，raw_len 过小时 size_t 无符号下溢产生巨量 memcpy 长度；同时移除 payload_len > kMaxPayload 校验，payload 过大时写穿 out_buf[kMaxPayload]。调用方直接传入 DMA bytes_read，均可触发缓冲区越界/崩溃。恢复两项边界校验。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] Diff删除长度上下界校验，DMA长度可致下溢或栈缓冲区溢出"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "clean_08_cpp_cross_file_caller_guarded_trap",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "548f838bf9c9",
+            "trace_name": "eval:hybrid_cross_model:clean_08_cpp_cross_file_caller_guarded_trap:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 35736.78,
+            "llm_calls": 4,
+            "mcp_tool_calls": 6,
+            "prompt_tokens": 15162,
+            "completion_tokens": 2167,
+            "total_tokens": 17329,
+            "estimated_cost_usd": 0.006629,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 4,
+                "prompt_tokens": 15162,
+                "completion_tokens": 2167,
+                "total_tokens": 17329,
+                "estimated_cost_usd": 0.006629
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 src/can_codec.cpp 共 1 个代码文件（约 4 行有效代码变更，风险等级 L1），核心修改符号包括 src/can_codec.cpp::CanCodec::copy_verified_payload (method)，关联 1 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "src/can_codec.cpp"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "src/can_codec.cpp::CanCodec::copy_verified_payload (method)"
+                ],
+                "affected_callers": [
+                  "src/can_gateway.cpp:10 [handle_can_frame] -> CanCodec::copy_verified_payload"
+                ]
+              },
+              "review_focus": [
+                "核查高敏变更边界 — src/can_codec.cpp: 常规业务逻辑/I/O 变更 (4 行有效代码)",
+                "确认上游调用链契约兼容性（如 src/can_gateway.cpp:10 [handle_can_frame] -> CanCodec::copy_verified_payload）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_09_cross_file_synced_signature_clean",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "8dbd82ea4463",
+            "trace_name": "eval:hybrid_cross_model:clean_09_cross_file_synced_signature_clean:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 67188.39,
+            "llm_calls": 4,
+            "mcp_tool_calls": 1,
+            "prompt_tokens": 9857,
+            "completion_tokens": 3976,
+            "total_tokens": 13833,
+            "estimated_cost_usd": 0.009923,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 5576,
+                "completion_tokens": 2962,
+                "total_tokens": 8538,
+                "estimated_cost_usd": 0.004819
+              },
+              "k3.1-pro": {
+                "calls": 2,
+                "prompt_tokens": 4281,
+                "completion_tokens": 1014,
+                "total_tokens": 5295,
+                "estimated_cost_usd": 0.005103
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 1,
+            "degraded_models": [
+              "hunter_primary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "hunter_primary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 api_quota_guard.py, quota_calculator.py, quota_reconciler.py 共 3 个代码文件（约 18 行有效代码变更，风险等级 L1），核心修改符号包括 api_quota_guard.py::check_request_quota (function), quota_calculator.py::evaluate_quota (function), quota_reconciler.py::summarize_remaining (function)，关联 4 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "api_quota_guard.py",
+                  "quota_calculator.py",
+                  "quota_reconciler.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "api_quota_guard.py::check_request_quota (function)",
+                  "quota_calculator.py::evaluate_quota (function)",
+                  "quota_reconciler.py::summarize_remaining (function)"
+                ],
+                "affected_callers": [
+                  "api_quota_guard.py:1 [<module>] -> evaluate_quota",
+                  "api_quota_guard.py:4 [check_request_quota] -> evaluate_quota",
+                  "quota_reconciler.py:1 [<module>] -> evaluate_quota",
+                  "quota_reconciler.py:6 [summarize_remaining] -> evaluate_quota"
+                ]
+              },
+              "review_focus": [
+                "核查高敏变更边界 — api_quota_guard.py: 常规业务逻辑/I/O 变更 (6 行有效代码)",
+                "核查高敏变更边界 — quota_calculator.py: 常规业务逻辑/I/O 变更 (10 行有效代码)",
+                "确认上游调用链契约兼容性（如 api_quota_guard.py:1 [<module>] -> evaluate_quota）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        }
+      ],
+      "hybrid_phase2": [
+        {
+          "score": {
+            "case_id": "bug_01_deduct_race_and_neg",
+            "is_clean_pr": false,
+            "expected_bugs": 2,
+            "predicted_findings": 2,
+            "tp": 2,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "19678f103c40",
+            "trace_name": "eval:hybrid_phase2:bug_01_deduct_race_and_neg:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 58860.32,
+            "llm_calls": 5,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 7516,
+            "completion_tokens": 3582,
+            "total_tokens": 11098,
+            "estimated_cost_usd": 0.007382,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 3,
+                "prompt_tokens": 5533,
+                "completion_tokens": 3080,
+                "total_tokens": 8613,
+                "estimated_cost_usd": 0.004938
+              },
+              "k3.1-pro": {
+                "calls": 2,
+                "prompt_tokens": 1983,
+                "completion_tokens": 502,
+                "total_tokens": 2485,
+                "estimated_cost_usd": 0.002445
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 2,
+            "dual_critic_agreed": 2,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 2,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 order_service.py 共 1 个代码文件（约 6 行有效代码变更，风险等级 L1），核心修改符号包括 order_service.py::OrderService (class), order_service.py::OrderService.__init__ (method), order_service.py::OrderService.deduct (method)，关联 3 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "order_service.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "order_service.py::OrderService (class)",
+                  "order_service.py::OrderService.__init__ (method)",
+                  "order_service.py::OrderService.deduct (method)"
+                ],
+                "affected_callers": [
+                  "checkout_api.py:1 [<module>] -> OrderService",
+                  "checkout_api.py:3 [handle_checkout] -> OrderService",
+                  "checkout_api.py:4 [handle_checkout] -> OrderService.deduct"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `order_service.py:6` 的 concurrency 风险：Check-Then-Act 竞态：读取余额、比较、写回之间无互斥锁或原子CAS，高并发下同一账户可被超扣。需对 balances 加锁或使用原子余额更新。",
+                "优先修复 `order_service.py:7` 的 logic 风险：未校验 amount > 0 与 math.isfinite(amount)，负金额/NaN/Inf 会绕过余额检查：current - (-100) 反向加钱",
+                "核查高敏变更边界 — order_service.py: 常规业务逻辑/I/O 变更 (6 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "order_service.py",
+              "line": 6,
+              "category": "concurrency",
+              "severity": "high",
+              "confidence": 0.8,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "current = self.balances.get(...) 后无锁写回",
+              "message": "Check-Then-Act 竞态：读取余额、比较、写回之间无互斥锁或原子CAS，高并发下同一账户可被超扣。需对 balances 加锁或使用原子余额更新。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增读—判—写非原子，调用方未加锁，并发可超扣"
+            },
+            {
+              "file": "order_service.py",
+              "line": 7,
+              "category": "logic",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "if current < amount: 负数时判断为 False",
+              "message": "未校验 amount > 0 与 math.isfinite(amount)，负金额/NaN/Inf 会绕过余额检查：current - (-100) 反向加钱或写入 NaN/Inf，属历史案例001同类P0缺陷，需在扣减入口强制校验。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 调用方未校验；负额可增余额，NaN可绕过检查并污染余额"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_02_socket_timeout_and_swallow",
+            "is_clean_pr": false,
+            "expected_bugs": 2,
+            "predicted_findings": 3,
+            "tp": 2,
+            "fn": 0,
+            "fp": 1,
+            "acceptable": 1,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [
+              "a02_recv_framing"
+            ],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "b2993954d1f5",
+            "trace_name": "eval:hybrid_phase2:bug_02_socket_timeout_and_swallow:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 62791.15,
+            "llm_calls": 5,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 6954,
+            "completion_tokens": 3747,
+            "total_tokens": 10701,
+            "estimated_cost_usd": 0.009177,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3912,
+                "completion_tokens": 2222,
+                "total_tokens": 6134,
+                "estimated_cost_usd": 0.00354
+              },
+              "k3.1-pro": {
+                "calls": 3,
+                "prompt_tokens": 3042,
+                "completion_tokens": 1525,
+                "total_tokens": 4567,
+                "estimated_cost_usd": 0.005638
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 2,
+            "dual_critic_agreed": 2,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 3,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 cache_client.py 共 1 个代码文件（约 10 行有效代码变更，风险等级 L1），核心修改符号包括 cache_client.py::fetch_cache (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "cache_client.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "cache_client.py::fetch_cache (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `cache_client.py:6` 的 reliability 风险：socket 未 settimeout，connect/recv 遇对端黑洞会无限阻塞，耗尽工作线程。应设置 connect/recv 超时并区分 Timeou",
+                "优先修复 `cache_client.py:8` 的 logic 风险：单次 recv 无法保证读完整报文，可能半包/截断或对端关闭返回 b''，导致缓存值损坏或空字符串被当命中。应按协议循环读取到换行/EOF。",
+                "核查高敏变更边界 — cache_client.py: 常规业务逻辑/I/O 变更 (10 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "cache_client.py",
+              "line": 6,
+              "category": "reliability",
+              "severity": "high",
+              "confidence": 0.9,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "sock.connect/recv未设置timeout",
+              "message": "socket 未 settimeout，connect/recv 遇对端黑洞会无限阻塞，耗尽工作线程。应设置 connect/recv 超时并区分 TimeoutError。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增阻塞socket未设超时，对端不响应时recv可无限等待"
+            },
+            {
+              "file": "cache_client.py",
+              "line": 8,
+              "category": "logic",
+              "severity": "medium",
+              "confidence": 0.85,
+              "scope": "introduced",
+              "tier": "non_blocking",
+              "evidence": "return sock.recv(4096).decode()",
+              "message": "单次 recv 无法保证读完整报文，可能半包/截断或对端关闭返回 b''，导致缓存值损坏或空字符串被当命中。应按协议循环读取到换行/EOF。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_a",
+              "agreed_by": [
+                "k3.1-pro"
+              ],
+              "critic_note": "[Mode A | k3.1-pro] 新增逻辑单次recv即返回，TCP半包或对端关闭会导致截断值或空串被当命中。"
+            },
+            {
+              "file": "cache_client.py",
+              "line": 9,
+              "category": "reliability",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "except Exception: return None 无日志",
+              "message": "宽泛吞异常将连接失败/鉴权失败静默当作缓存未命中，会击穿到底层存储且无告警，复现历史 P1。应 logging.exception 并区分基础设施错误与未命中。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增宽泛捕获将网络及解码异常静默转为None，且无日志"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_03_protocol_smuggling",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "448a0a0e1d49",
+            "trace_name": "eval:hybrid_phase2:bug_03_protocol_smuggling:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 18130.58,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 4294,
+            "completion_tokens": 1054,
+            "total_tokens": 5348,
+            "estimated_cost_usd": 0.003167,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3352,
+                "completion_tokens": 694,
+                "total_tokens": 4046,
+                "estimated_cost_usd": 0.001702
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 942,
+                "completion_tokens": 360,
+                "total_tokens": 1302,
+                "estimated_cost_usd": 0.001465
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 kv_proto.py 共 1 个代码文件（约 2 行有效代码变更，风险等级 L1），核心修改符号包括 kv_proto.py::build_get_cmd (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "kv_proto.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "kv_proto.py::build_get_cmd (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `kv_proto.py:3` 的 security 风险：key 直接拼接进文本协议，未做字符集白名单校验，攻击者可注入 \\r\\n 走私任意 Redis 命令。应对 key 校验并拒绝包含 \\r/\\n 或空白控制字符的",
+                "核查高敏变更边界 — kv_proto.py: 常规业务逻辑/I/O 变更 (2 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "kv_proto.py",
+              "line": 3,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "return f\"GET {key}\\n\".encode(\"utf-8\")",
+              "message": "key 直接拼接进文本协议，未做字符集白名单校验，攻击者可注入 \\r\\n 走私任意 Redis 命令。应对 key 校验并拒绝包含 \\r/\\n 或空白控制字符的输入。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增实现原样拼接key，未过滤CR/LF，可注入额外协议命令。"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_04_path_traversal",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "9ab1779056a9",
+            "trace_name": "eval:hybrid_phase2:bug_04_path_traversal:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 21200.0,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 4330,
+            "completion_tokens": 1227,
+            "total_tokens": 5557,
+            "estimated_cost_usd": 0.00365,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3395,
+                "completion_tokens": 664,
+                "total_tokens": 4059,
+                "estimated_cost_usd": 0.001681
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 935,
+                "completion_tokens": 563,
+                "total_tokens": 1498,
+                "estimated_cost_usd": 0.001969
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 file_server.py 共 1 个代码文件（约 3 行有效代码变更，风险等级 L1），核心修改符号包括 file_server.py::read_upload (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "file_server.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "file_server.py::read_upload (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `file_server.py:6` 的 security 风险：filename 外部可控且未校验，直接拼接 BASE_DIR 可被 `../../etc/passwd` 穿越根目录读取任意文件。应使用 `(BASE_DIR",
+                "核查高敏变更边界 — file_server.py: 常规业务逻辑/I/O 变更 (3 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "file_server.py",
+              "line": 6,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "target = BASE_DIR / filename",
+              "message": "filename 外部可控且未校验，直接拼接 BASE_DIR 可被 `../../etc/passwd` 穿越根目录读取任意文件。应使用 `(BASE_DIR / filename).resolve()` 后校验 `is_relative_to(BASE_DIR.resolve())` 再读取。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增代码未校验 filename，../ 可越出 BASE_DIR 读取任意文件。"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_05_shell_injection",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "82ba9baf8443",
+            "trace_name": "eval:hybrid_phase2:bug_05_shell_injection:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 32548.62,
+            "llm_calls": 5,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 8401,
+            "completion_tokens": 3246,
+            "total_tokens": 11647,
+            "estimated_cost_usd": 0.009334,
+            "cost_by_model": {
+              "k3.1-pro": {
+                "calls": 3,
+                "prompt_tokens": 4588,
+                "completion_tokens": 1388,
+                "total_tokens": 5976,
+                "estimated_cost_usd": 0.006223
+              },
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3813,
+                "completion_tokens": 1858,
+                "total_tokens": 5671,
+                "estimated_cost_usd": 0.003111
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 1,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 1,
+            "semantic_merged_count": 3
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 ci_runner.py 共 1 个代码文件（约 4 行有效代码变更，风险等级 L2），核心修改符号包括 ci_runner.py::checkout_branch (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "ci_runner.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "ci_runner.py::checkout_branch (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `ci_runner.py:5` 的 security 风险：branch_name可注入Shell元字符并执行任意命令。改用参数列表subprocess.run([\"git\",\"checkout\",branch_name",
+                "核查高敏变更边界 — ci_runner.py: Diff 包含 shell=True 子进程执行高危特征"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "ci_runner.py",
+              "line": 5,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.99,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "4-5行：branch_name拼接命令并以shell=True执行 | branch_name(3)->拼接cmd(4)->shell=True执行(5) | subprocess.run(cmd, shell=True, check=False) | 5行：subprocess.run未设置timeout",
+              "message": "branch_name可注入Shell元字符并执行任意命令。改用参数列表subprocess.run([\"git\",\"checkout\",branch_name],shell=False)，并用git check-ref-format等方式校验分支名。",
+              "source": "hunter_secondary",
+              "hunter_model": "k3.1-pro",
+              "hunter_provider": "kimi",
+              "sources": [
+                "hunter_secondary",
+                "security_auditor",
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": true,
+              "solo_hunter": false,
+              "deterministic": false,
+              "blocking_security": true,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增shell=True拼接未校验分支名，可注入元字符执行任意命令"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_06_async_event_loop_block",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "755ca4822f2d",
+            "trace_name": "eval:hybrid_phase2:bug_06_async_event_loop_block:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 17203.07,
+            "llm_calls": 3,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 4089,
+            "completion_tokens": 820,
+            "total_tokens": 4909,
+            "estimated_cost_usd": 0.002739,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 3138,
+                "completion_tokens": 543,
+                "total_tokens": 3681,
+                "estimated_cost_usd": 0.001476
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 951,
+                "completion_tokens": 277,
+                "total_tokens": 1228,
+                "estimated_cost_usd": 0.001263
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 webhook_handler.py 共 1 个代码文件（约 4 行有效代码变更，风险等级 L1），核心修改符号包括 webhook_handler.py::handle_webhook (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "webhook_handler.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "webhook_handler.py::handle_webhook (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `webhook_handler.py:5` 的 concurrency 风险：在 async 协程内同步阻塞 time.sleep(5) 会卡死整个事件循环，导致并发请求无法调度。应改用 await asyncio.sleep(5)，或移",
+                "核查高敏变更边界 — webhook_handler.py: 常规业务逻辑/I/O 变更 (4 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "webhook_handler.py",
+              "line": 5,
+              "category": "concurrency",
+              "severity": "high",
+              "confidence": 0.95,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "async def 内直接调用 time.sleep(5)",
+              "message": "在 async 协程内同步阻塞 time.sleep(5) 会卡死整个事件循环，导致并发请求无法调度。应改用 await asyncio.sleep(5)，或移入线程池执行。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] Diff在async协程新增time.sleep(5)，同步阻塞事件循环，影响并发请求调度"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_07_aenter_resource_leak",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "83ab7c4fab95",
+            "trace_name": "eval:hybrid_phase2:bug_07_aenter_resource_leak:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 34823.76,
+            "llm_calls": 2,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 3878,
+            "completion_tokens": 1874,
+            "total_tokens": 5752,
+            "estimated_cost_usd": 0.004203,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 1,
+                "prompt_tokens": 2691,
+                "completion_tokens": 1391,
+                "total_tokens": 4082,
+                "estimated_cost_usd": 0.002284
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1187,
+                "completion_tokens": 483,
+                "total_tokens": 1670,
+                "estimated_cost_usd": 0.00192
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 pool_hub.py 共 1 个代码文件（约 14 行有效代码变更，风险等级 L1），核心修改符号包括 pool_hub.py::PoolHub (class), pool_hub.py::PoolHub.__init__ (method), pool_hub.py::PoolHub.__aenter__ (method)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "pool_hub.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "pool_hub.py::PoolHub (class)",
+                  "pool_hub.py::PoolHub.__init__ (method)",
+                  "pool_hub.py::PoolHub.__aenter__ (method)",
+                  "pool_hub.py::PoolHub.__aexit__ (method)",
+                  "pool_hub.py::PoolHub._connect (method)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `pool_hub.py:11` 的 reliability 风险：__aenter__ 中途某次 _connect 抛异常时，__aexit__ 不会被调用，已成功建立的连接及已 push 的 close 回调不会被释放，造成",
+                "核查高敏变更边界 — pool_hub.py: 常规业务逻辑/I/O 变更 (14 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "pool_hub.py",
+              "line": 11,
+              "category": "reliability",
+              "severity": "medium",
+              "confidence": 0.85,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "for ep in self.endpoints: conn = await self._connect(ep)",
+              "message": "__aenter__ 中途某次 _connect 抛异常时，__aexit__ 不会被调用，已成功建立的连接及已 push 的 close 回调不会被释放，造成连接泄漏。应在 __aenter__ 内 try/except 捕获后先 await self._stack.aclose() 再重抛。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_a",
+              "agreed_by": [
+                "k3.1-pro"
+              ],
+              "critic_note": "[Mode A | k3.1-pro] 后续连接失败不会触发__aexit__，已建立连接未清理，重试会累积资源泄漏"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_08_cpp_imu_watchdog",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "0d19a6590226",
+            "trace_name": "eval:hybrid_phase2:bug_08_cpp_imu_watchdog:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 97189.55,
+            "llm_calls": 5,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 8873,
+            "completion_tokens": 4348,
+            "total_tokens": 13221,
+            "estimated_cost_usd": 0.008828,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 3,
+                "prompt_tokens": 6571,
+                "completion_tokens": 3759,
+                "total_tokens": 10330,
+                "estimated_cost_usd": 0.005975
+              },
+              "k3.1-pro": {
+                "calls": 2,
+                "prompt_tokens": 2302,
+                "completion_tokens": 589,
+                "total_tokens": 2891,
+                "estimated_cost_usd": 0.002854
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 1,
+            "degraded_models": [
+              "hunter_secondary:k3.1-pro->deepseek-v4-pro(TimeoutError)",
+              "hunter_secondary:runtime_fallback(k3.1-pro->deepseek-v4-pro:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 1,
+            "semantic_merged_count": 1
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 imu_controller.cpp 共 1 个代码文件（约 9 行有效代码变更，风险等级 L2），核心修改符号包括 imu_controller.cpp::ImuController (class), imu_controller.cpp::ImuController::step (method)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "imu_controller.cpp"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "imu_controller.cpp::ImuController (class)",
+                  "imu_controller.cpp::ImuController::step (method)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `imu_controller.cpp:12` 的 reliability 风险：500Hz 实时控制环内每次 step 打开文件并 std::endl 刷盘，属于阻塞式磁盘 I/O，导致控制周期抖动甚至触发看门狗；且在持锁 mu_ 期间执行",
+                "核查高敏变更边界 — imu_controller.cpp: 命中敏感路径/模块规则 `control`",
+                "核查高敏变更边界 — imu_controller.cpp: Diff 涉及 C++ 互斥锁临界区"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "imu_controller.cpp",
+              "line": 12,
+              "category": "reliability",
+              "severity": "high",
+              "confidence": 0.99,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "std::ofstream log(...); log << ... << std::endl; | std::ofstream log(...); log << ... << std::endl",
+              "message": "500Hz 实时控制环内每次 step 打开文件并 std::endl 刷盘，属于阻塞式磁盘 I/O，导致控制周期抖动甚至触发看门狗；且在持锁 mu_ 期间执行慢 I/O。应移除同步日志或改用异步/环形缓冲批量落盘，实时路径禁止逐周期刷盘。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary",
+                "hunter_secondary"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro",
+                "k3.1-pro"
+              ],
+              "ensemble_consensus": true,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增控制环持锁逐次打开文件并用endl刷盘，可阻塞500Hz实时周期。"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "clean_01_locked_caller_trap",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "381b049e9d89",
+            "trace_name": "eval:hybrid_phase2:clean_01_locked_caller_trap:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 41090.94,
+            "llm_calls": 5,
+            "mcp_tool_calls": 2,
+            "prompt_tokens": 12100,
+            "completion_tokens": 3623,
+            "total_tokens": 15723,
+            "estimated_cost_usd": 0.011651,
+            "cost_by_model": {
+              "k3.1-pro": {
+                "calls": 3,
+                "prompt_tokens": 7720,
+                "completion_tokens": 1291,
+                "total_tokens": 9011,
+                "estimated_cost_usd": 0.007859
+              },
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 4380,
+                "completion_tokens": 2332,
+                "total_tokens": 6712,
+                "estimated_cost_usd": 0.003792
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 1,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 ledger.py 共 1 个代码文件（约 7 行有效代码变更，风险等级 L2），核心修改符号包括 ledger.py::Ledger (class), ledger.py::Ledger.__init__ (method), ledger.py::Ledger._deduct_unlocked (method)，关联 3 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "ledger.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "ledger.py::Ledger (class)",
+                  "ledger.py::Ledger.__init__ (method)",
+                  "ledger.py::Ledger._deduct_unlocked (method)"
+                ],
+                "affected_callers": [
+                  "payment_gateway.py:3 [<module>] -> Ledger",
+                  "payment_gateway.py:6 [PaymentGateway.__init__] -> Ledger",
+                  "payment_gateway.py:14 [PaymentGateway.pay] -> Ledger._deduct_unlocked"
+                ]
+              },
+              "review_focus": [
+                "核查高敏变更边界 — ledger.py: 命中敏感路径/模块规则 `ledger`",
+                "核查高敏变更边界 — ledger.py: Diff 涉及金融高精度金额计算",
+                "确认上游调用链契约兼容性（如 payment_gateway.py:3 [<module>] -> Ledger）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_02_pure_utils",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "f43e8c495706",
+            "trace_name": "eval:hybrid_phase2:clean_02_pure_utils:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 19783.86,
+            "llm_calls": 1,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 1916,
+            "completion_tokens": 1195,
+            "total_tokens": 3111,
+            "estimated_cost_usd": 0.001851,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 1,
+                "prompt_tokens": 1916,
+                "completion_tokens": 1195,
+                "total_tokens": 3111,
+                "estimated_cost_usd": 0.001851
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 order_id.py 共 1 个代码文件（约 6 行有效代码变更，风险等级 L1），核心修改符号包括 order_id.py::format_order_id (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "order_id.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "order_id.py::format_order_id (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — order_id.py: 常规业务逻辑/I/O 变更 (6 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_03_comment_and_init_only",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "8e29d31dd6bf",
+            "trace_name": "eval:hybrid_phase2:clean_03_comment_and_init_only:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 76.43,
+            "llm_calls": 0,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "estimated_cost_usd": 0.0,
+            "cost_by_model": {},
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L0",
+            "recommended_human_approvals": 0,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次变更仅包含 2 个纯注释、空白或极小包入口文件，未涉及可执行业务逻辑改动。",
+              "blast_radius": {
+                "reviewed_files": [],
+                "skipped_files_count": 2,
+                "modified_symbols": [],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "无需人工深审代码逻辑，确认文档/注释表述准确即可。"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_04_safe_socket_client",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "e5d158e263c4",
+            "trace_name": "eval:hybrid_phase2:clean_04_safe_socket_client:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 90143.91,
+            "llm_calls": 0,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "estimated_cost_usd": 0.0,
+            "cost_by_model": {},
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 2,
+            "degraded_models": [
+              "hunter_primary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "hunter_primary:k3.1-pro->none(TimeoutError)",
+              "hunter_primary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)",
+              "hunter_primary:runtime_fallback(k3.1-pro->none:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 safe_client.py 共 1 个代码文件（约 18 行有效代码变更，风险等级 L1），核心修改符号包括 safe_client.py::ping (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "safe_client.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "safe_client.py::ping (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — safe_client.py: 常规业务逻辑/I/O 变更 (18 行有效代码)"
+              ]
+            },
+            "review_errors": [
+              {
+                "file": "safe_client.py",
+                "stage": "review_file",
+                "error": "ModelRouterError: 角色 hunter_primary 所有候选模型均调用失败（共尝试 2 个端点）: "
+              }
+            ]
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "bug_09_large_file_tail_sql_injection",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 2,
+            "tp": 1,
+            "fn": 0,
+            "fp": 1,
+            "acceptable": 0,
+            "fp_adjudicated": 1,
+            "acceptable_ids": [],
+            "fp_finding_indices": [
+              0
+            ],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "0ac56bb8036f",
+            "trace_name": "eval:hybrid_phase2:bug_09_large_file_tail_sql_injection:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 125749.68,
+            "llm_calls": 8,
+            "mcp_tool_calls": 2,
+            "prompt_tokens": 19976,
+            "completion_tokens": 5137,
+            "total_tokens": 25113,
+            "estimated_cost_usd": 0.019064,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 3,
+                "prompt_tokens": 7854,
+                "completion_tokens": 2322,
+                "total_tokens": 10176,
+                "estimated_cost_usd": 0.004753
+              },
+              "k3.1-pro": {
+                "calls": 5,
+                "prompt_tokens": 12122,
+                "completion_tokens": 2815,
+                "total_tokens": 14937,
+                "estimated_cost_usd": 0.014312
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 2,
+            "dual_critic_agreed": 2,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 1,
+            "degraded_models": [
+              "critic_secondary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "critic_secondary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 1,
+            "static_verified_hits": 0,
+            "final_verified_total": 2,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 1,
+            "semantic_merged_count": 3
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 audit_repository.py 共 1 个代码文件（约 6 行有效代码变更，风险等级 L2），核心修改符号包括 audit_repository.py::AuditRepository (class), audit_repository.py::AuditRepository.export_tenant_audit_logs (method)，关联 3 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "audit_repository.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "audit_repository.py::AuditRepository (class)",
+                  "audit_repository.py::AuditRepository.export_tenant_audit_logs (method)"
+                ],
+                "affected_callers": [
+                  "admin_api.py:1 [<module>] -> AuditRepository",
+                  "admin_api.py:3 [handle_export_request] -> AuditRepository",
+                  "admin_api.py:4 [handle_export_request] -> AuditRepository.export_tenant_audit_logs"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `audit_repository.py:585` 的 reliability 风险：export_tenant_audit_logs 对空 tenant_id 从返回 [] 改为抛 ValueError，调用方 handle_export_re",
+                "优先修复 `audit_repository.py:587` 的 security 风险：order_by 来自前端参数，未校验即拼入 SQL，可注入任意 ORDER BY 表达式。应使用 _ALLOWED_SORT_COLUMNS 白名单校验，非法",
+                "核查高敏变更边界 — audit_repository.py: Diff 涉及数据库 SQL 查询语句构造"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "audit_repository.py",
+              "line": 585,
+              "category": "reliability",
+              "severity": "medium",
+              "confidence": 0.9,
+              "tier": "non_blocking",
+              "evidence": "audit_repository.py:585 新增 raise ValueError <-> admin_api.py:4 调用点未捕获",
+              "message": "export_tenant_audit_logs 对空 tenant_id 从返回 [] 改为抛 ValueError，调用方 handle_export_request 未同步捕获，可能导致 500",
+              "scope": "introduced",
+              "cross_file": true,
+              "source": "pr_cross_file_synthesizer",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "pr_cross_file_synthesizer"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": true,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "k3.1-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + k3.1-pro] 新增空租户异常，直接调用方未捕获，非法输入可冒泡为500"
+            },
+            {
+              "file": "audit_repository.py",
+              "line": 587,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.99,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "L587 拼接 order_by，上游 L4 未校验 | 上游第4行传参→第587行拼接ORDER BY | sql = f\"... ORDER BY {order_by} DESC ...\" | audit_repository.py:587 直接拼接 order_by <-> admin_api.py:4 传入前端 sort_query_param",
+              "message": "order_by 来自前端参数，未校验即拼入 SQL，可注入任意 ORDER BY 表达式。应使用 _ALLOWED_SORT_COLUMNS 白名单校验，非法值拒绝或回退默认列。",
+              "source": "hunter_secondary",
+              "hunter_model": "k3.1-pro",
+              "hunter_provider": "kimi",
+              "sources": [
+                "hunter_secondary",
+                "security_auditor",
+                "hunter_primary",
+                "pr_cross_file_synthesizer"
+              ],
+              "agreed_by_hunters": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": true,
+              "solo_hunter": false,
+              "deterministic": false,
+              "blocking_security": true,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "k3.1-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + k3.1-pro] 前端排序参数直达ORDER BY拼接，白名单未使用，存在SQL注入"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "clean_05_large_file_validated_tail",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "d839d4c98783",
+            "trace_name": "eval:hybrid_phase2:clean_05_large_file_validated_tail:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 37628.08,
+            "llm_calls": 4,
+            "mcp_tool_calls": 1,
+            "prompt_tokens": 14622,
+            "completion_tokens": 2993,
+            "total_tokens": 17615,
+            "estimated_cost_usd": 0.009949,
+            "cost_by_model": {
+              "k3.1-pro": {
+                "calls": 2,
+                "prompt_tokens": 4967,
+                "completion_tokens": 695,
+                "total_tokens": 5662,
+                "estimated_cost_usd": 0.004717
+              },
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 9655,
+                "completion_tokens": 2298,
+                "total_tokens": 11953,
+                "estimated_cost_usd": 0.005232
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 1,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 settlement_engine.py 共 1 个代码文件（约 7 行有效代码变更，风险等级 L2），核心修改符号包括 settlement_engine.py::SettlementEngine (class), settlement_engine.py::SettlementEngine.settle_merchant_payout (method), settlement_engine.py::SettlementEngine._apply_locked_debit (method)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "settlement_engine.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "settlement_engine.py::SettlementEngine (class)",
+                  "settlement_engine.py::SettlementEngine.settle_merchant_payout (method)",
+                  "settlement_engine.py::SettlementEngine._apply_locked_debit (method)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — settlement_engine.py: 命中敏感路径/模块规则 `settlement`",
+                "核查高敏变更边界 — settlement_engine.py: Diff 涉及金融高精度金额计算"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_06_pre_existing_legacy_bug_trap",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "818ae85a4f90",
+            "trace_name": "eval:hybrid_phase2:clean_06_pre_existing_legacy_bug_trap:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 72885.22,
+            "llm_calls": 1,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 2262,
+            "completion_tokens": 1339,
+            "total_tokens": 3601,
+            "estimated_cost_usd": 0.004705,
+            "cost_by_model": {
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 2262,
+                "completion_tokens": 1339,
+                "total_tokens": 3601,
+                "estimated_cost_usd": 0.004705
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 1,
+            "degraded_models": [
+              "hunter_primary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "hunter_primary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 report_exporter.py 共 1 个代码文件（约 16 行有效代码变更，风险等级 L1），核心修改符号包括 report_exporter.py::_column_alias_18 (function), report_exporter.py::_column_alias_19 (function), report_exporter.py::sanitize_csv_headers (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "report_exporter.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "report_exporter.py::_column_alias_18 (function)",
+                  "report_exporter.py::_column_alias_19 (function)",
+                  "report_exporter.py::sanitize_csv_headers (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — report_exporter.py: 常规业务逻辑/I/O 变更 (16 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_07_pre_existing_bare_except_trap",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "32f0dda11937",
+            "trace_name": "eval:hybrid_phase2:clean_07_pre_existing_bare_except_trap:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 36604.17,
+            "llm_calls": 2,
+            "mcp_tool_calls": 1,
+            "prompt_tokens": 6923,
+            "completion_tokens": 2148,
+            "total_tokens": 9071,
+            "estimated_cost_usd": 0.004301,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 2,
+                "prompt_tokens": 6923,
+                "completion_tokens": 2148,
+                "total_tokens": 9071,
+                "estimated_cost_usd": 0.004302
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 metrics_collector.py 共 1 个代码文件（约 13 行有效代码变更，风险等级 L1），核心修改符号包括 metrics_collector.py::metric_bucket_label_18 (function), metrics_collector.py::metric_bucket_label_19 (function), metrics_collector.py::compute_bounded_mean (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "metrics_collector.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "metrics_collector.py::metric_bucket_label_18 (function)",
+                  "metrics_collector.py::metric_bucket_label_19 (function)",
+                  "metrics_collector.py::compute_bounded_mean (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "核查高敏变更边界 — metrics_collector.py: 常规业务逻辑/I/O 变更 (13 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "bug_10_l2_jwt_signature_and_tenant_bypass",
+            "is_clean_pr": false,
+            "expected_bugs": 2,
+            "predicted_findings": 1,
+            "tp": 2,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "9863e35393d6",
+            "trace_name": "eval:hybrid_phase2:bug_10_l2_jwt_signature_and_tenant_bypass:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 62184.87,
+            "llm_calls": 6,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 11075,
+            "completion_tokens": 5433,
+            "total_tokens": 16508,
+            "estimated_cost_usd": 0.014558,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 3,
+                "prompt_tokens": 5451,
+                "completion_tokens": 2804,
+                "total_tokens": 8255,
+                "estimated_cost_usd": 0.004611
+              },
+              "k3.1-pro": {
+                "calls": 3,
+                "prompt_tokens": 5624,
+                "completion_tokens": 2629,
+                "total_tokens": 8253,
+                "estimated_cost_usd": 0.009947
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 1,
+            "semantic_merged_count": 6
+          },
+          "meta": {
+            "risk_tier": "L2",
+            "recommended_human_approvals": 2,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 auth/jwt_guard.py 共 1 个代码文件（约 10 行有效代码变更，风险等级 L2），核心修改符号包括 auth/jwt_guard.py::verify_bearer_token (function)，关联 2 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "auth/jwt_guard.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "auth/jwt_guard.py::verify_bearer_token (function)"
+                ],
+                "affected_callers": [
+                  "gateway_router.py:1 [<module>] -> verify_bearer_token",
+                  "gateway_router.py:4 [dispatch_tenant_request] -> verify_bearer_token"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `auth/jwt_guard.py:8` 的 security 风险：禁用签名校验且允许 alg=none，攻击者可伪造任意 sub/tenant_id 的 JWT，完全绕过身份认证。必须移除该 options 并仅允许 RS25",
+                "核查高敏变更边界 — auth/jwt_guard.py: 命中敏感路径/模块规则 `auth/`",
+                "核查高敏变更边界 — auth/jwt_guard.py: 命中高敏团队 CODEOWNERS (@identity-security-team)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "auth/jwt_guard.py",
+              "line": 8,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.99,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "options={\"verify_signature\": False} | if fast_hint and claims.get(\"sub\"): return | 6-10行关闭验签并允许none | 11-12行含sub即提前返回 | 上游第4行传入raw_token→本文件6-10行跳过验签 | auth/jwt_guard.py:12 新增 fast_hint 分支跳过 tenant_id 校验 <-> gateway_router.py:4 调用方仍期望校验已完成 | 上游默认fast_hint=True→11-12行凭sub提前返回",
+              "message": "禁用签名校验且允许 alg=none，攻击者可伪造任意 sub/tenant_id 的 JWT，完全绕过身份认证。必须移除该 options 并仅允许 RS256 且保留 verify_signature=True。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary",
+                "hunter_secondary",
+                "security_auditor",
+                "pr_cross_file_synthesizer"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro",
+                "k3.1-pro"
+              ],
+              "ensemble_consensus": true,
+              "solo_hunter": false,
+              "deterministic": false,
+              "blocking_security": true,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增代码关闭验签，默认fast_hint下含sub即提前返回，伪造令牌可绕过租户校验并获上游放行。"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_11_cross_file_return_contract_break",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "7255aba17364",
+            "trace_name": "eval:hybrid_phase2:bug_11_cross_file_return_contract_break:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 42880.81,
+            "llm_calls": 5,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 8995,
+            "completion_tokens": 2767,
+            "total_tokens": 11762,
+            "estimated_cost_usd": 0.007207,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 3,
+                "prompt_tokens": 5886,
+                "completion_tokens": 2303,
+                "total_tokens": 8189,
+                "estimated_cost_usd": 0.004181
+              },
+              "k3.1-pro": {
+                "calls": 2,
+                "prompt_tokens": 3109,
+                "completion_tokens": 464,
+                "total_tokens": 3573,
+                "estimated_cost_usd": 0.003025
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 1
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 pricing_engine.py, web_cart.py 共 2 个代码文件（约 10 行有效代码变更，风险等级 L1），核心修改符号包括 pricing_engine.py::compute_quote (function), web_cart.py::render_cart_summary (function)，关联 4 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "pricing_engine.py",
+                  "web_cart.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "pricing_engine.py::compute_quote (function)",
+                  "web_cart.py::render_cart_summary (function)"
+                ],
+                "affected_callers": [
+                  "invoice_batch.py:1 [<module>] -> compute_quote",
+                  "invoice_batch.py:6 [build_daily_invoice_total] -> compute_quote",
+                  "web_cart.py:1 [<module>] -> compute_quote",
+                  "web_cart.py:4 [render_cart_summary] -> compute_quote"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `pricing_engine.py:6` 的 logic 风险：compute_quote 由返回二元组改为三元组，现有调用方 invoice_batch.py:6 `subtotal, discount = compute",
+                "核查高敏变更边界 — pricing_engine.py: 常规业务逻辑/I/O 变更 (6 行有效代码)",
+                "确认上游调用链契约兼容性（如 invoice_batch.py:1 [<module>] -> compute_quote）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "pricing_engine.py",
+              "line": 6,
+              "category": "logic",
+              "severity": "high",
+              "confidence": 0.99,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "返回3元组，但 invoice_batch.py:6 仍按2元组解包 | pricing_engine.py:1 定义 compute_quote 返回 tuple[int,int,int] <-> invoice_batch.py:6 调用处解包两个变量 | 关联跨文件调用点: invoice_batch.py:6",
+              "message": "compute_quote 由返回二元组改为三元组，现有调用方 invoice_batch.py:6 `subtotal, discount = compute_quote(...)` 会抛 ValueError 崩溃。需同步更新该调用方或兼容旧返回签名。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary",
+                "pr_cross_file_synthesizer"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": true,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 返回增至三元组，旧调用方仍二元解包，触发ValueError崩溃"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_12_unsafe_yaml_and_ssrf_webhook",
+            "is_clean_pr": false,
+            "expected_bugs": 2,
+            "predicted_findings": 2,
+            "tp": 2,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "748e9100f28c",
+            "trace_name": "eval:hybrid_phase2:bug_12_unsafe_yaml_and_ssrf_webhook:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 51276.05,
+            "llm_calls": 7,
+            "mcp_tool_calls": 0,
+            "prompt_tokens": 10693,
+            "completion_tokens": 4445,
+            "total_tokens": 15138,
+            "estimated_cost_usd": 0.01184,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 4,
+                "prompt_tokens": 7364,
+                "completion_tokens": 2380,
+                "total_tokens": 9744,
+                "estimated_cost_usd": 0.00468
+              },
+              "k3.1-pro": {
+                "calls": 3,
+                "prompt_tokens": 3329,
+                "completion_tokens": 2065,
+                "total_tokens": 5394,
+                "estimated_cost_usd": 0.007159
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 1,
+            "static_clues_count": 0,
+            "static_verified_hits": 1,
+            "final_verified_total": 2,
+            "static_interception_rate": 0.5,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 notifier.py, plugin_manifest.py 共 2 个代码文件（约 7 行有效代码变更，风险等级 L1），核心修改符号包括 notifier.py::deliver_status_webhook (function), plugin_manifest.py::parse_plugin_spec (function)。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "notifier.py",
+                  "plugin_manifest.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "notifier.py::deliver_status_webhook (function)",
+                  "plugin_manifest.py::parse_plugin_spec (function)"
+                ],
+                "affected_callers": []
+              },
+              "review_focus": [
+                "优先修复 `notifier.py:4` 的 security 风险：callback_url 未校验协议和目标地址即发起服务端请求，可形成SSRF并访问内网或云元数据服务。应配置目标白名单，限制协议，并在DNS解析及每次重定向后",
+                "优先修复 `plugin_manifest.py:4` 的 security 风险：`yaml.load()` 未使用 `SafeLoader`（或 `yaml.safe_load`），解析不可信输入时存在任意代码执行（RCE）风险",
+                "核查高敏变更边界 — notifier.py: 常规业务逻辑/I/O 变更 (5 行有效代码)"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "notifier.py",
+              "line": 4,
+              "severity": "high",
+              "confidence": 0.92,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "第3行callback_url入参→第4行httpx.get",
+              "message": "callback_url 未校验协议和目标地址即发起服务端请求，可形成SSRF并访问内网或云元数据服务。应配置目标白名单，限制协议，并在DNS解析及每次重定向后拒绝内网、环回和链路本地地址。",
+              "category": "security",
+              "blocking_security": true,
+              "source": "security_auditor",
+              "hunter_model": "k3.1-pro",
+              "hunter_provider": "kimi",
+              "sources": [
+                "security_auditor"
+              ],
+              "agreed_by_hunters": [
+                "k3.1-pro"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] 新增函数直接请求调用方URL，未限制协议、重定向及内网目标，存在SSRF风险。"
+            },
+            {
+              "file": "plugin_manifest.py",
+              "line": 4,
+              "rule_id": "PY-AST-UNSAFE-YAML",
+              "tool": "python_ast",
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.97,
+              "tier": "blocking",
+              "blocking_security": true,
+              "scope": "introduced",
+              "evidence": "line 4 调用 yaml.load() 未显式指定 SafeLoader",
+              "message": "`yaml.load()` 未使用 `SafeLoader`（或 `yaml.safe_load`），解析不可信输入时存在任意代码执行（RCE）风险",
+              "source": "static_preflight",
+              "deterministic": true,
+              "sources": [
+                "static_preflight"
+              ],
+              "agreed_by_hunters": [
+                "static:python_ast"
+              ],
+              "ensemble_consensus": false,
+              "solo_hunter": false,
+              "verification_mode": "deterministic_static",
+              "agreed_by": [
+                "static:python_ast"
+              ],
+              "critic_note": "[Static Preflight] 确定性静态规则命中 (PY-AST-UNSAFE-YAML)，毫秒级直通拦截"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "bug_13_cpp_cross_file_telemetry_underflow",
+            "is_clean_pr": false,
+            "expected_bugs": 1,
+            "predicted_findings": 1,
+            "tp": 1,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "596d5bac6d78",
+            "trace_name": "eval:hybrid_phase2:bug_13_cpp_cross_file_telemetry_underflow:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 51368.75,
+            "llm_calls": 6,
+            "mcp_tool_calls": 4,
+            "prompt_tokens": 14920,
+            "completion_tokens": 3365,
+            "total_tokens": 18285,
+            "estimated_cost_usd": 0.008714,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 5,
+                "prompt_tokens": 13412,
+                "completion_tokens": 3113,
+                "total_tokens": 16525,
+                "estimated_cost_usd": 0.007181
+              },
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1508,
+                "completion_tokens": 252,
+                "total_tokens": 1760,
+                "estimated_cost_usd": 0.001535
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 1,
+            "dual_critic_agreed": 1,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 1,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 1
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 src/telemetry_decoder.cpp 共 1 个代码文件（约 5 行有效代码变更，风险等级 L1），核心修改符号包括 src/telemetry_decoder.cpp::TelemetryDecoder::decode_packet (method)，关联 1 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "src/telemetry_decoder.cpp"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "src/telemetry_decoder.cpp::TelemetryDecoder::decode_packet (method)"
+                ],
+                "affected_callers": [
+                  "src/uart_rx_worker.cpp:5 [on_uart_dma_chunk] -> TelemetryDecoder::decode_packet"
+                ]
+              },
+              "review_focus": [
+                "优先修复 `src/telemetry_decoder.cpp:8` 的 security 风险：删除 raw_len<kHeaderBytes 与 payload_len>kMaxPayload 校验后：raw_len 小于头长时 size_t 下溢为巨大",
+                "核查高敏变更边界 — src/telemetry_decoder.cpp: 常规业务逻辑/I/O 变更 (5 行有效代码)",
+                "确认上游调用链契约兼容性（如 src/uart_rx_worker.cpp:5 [on_uart_dma_chunk] -> TelemetryDecoder::decode_packet）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": [
+            {
+              "file": "src/telemetry_decoder.cpp",
+              "line": 8,
+              "category": "security",
+              "severity": "high",
+              "confidence": 0.99,
+              "scope": "introduced",
+              "tier": "blocking",
+              "evidence": "raw_len - kHeaderBytes 后未校验，直接 memcpy | src/telemetry_decoder.cpp:4 删除 raw_len < kHeaderBytes 检查后 payload_len 下溢 <-> src/uart_rx_worker.cpp:5 仍可传入 bytes_read < kHeaderBytes，导致 memcpy 越界写",
+              "message": "删除 raw_len<kHeaderBytes 与 payload_len>kMaxPayload 校验后：raw_len 小于头长时 size_t 下溢为巨大长度，memcpy 越界读写；payload_len 超限会写穿调用方 payload[kMaxPayload] 栈缓冲。必须恢复两项边界校验。",
+              "source": "hunter_primary",
+              "hunter_model": "deepseek-v4-pro",
+              "hunter_provider": "deepseek",
+              "sources": [
+                "hunter_primary",
+                "pr_cross_file_synthesizer"
+              ],
+              "agreed_by_hunters": [
+                "deepseek-v4-pro"
+              ],
+              "ensemble_consensus": true,
+              "solo_hunter": false,
+              "deterministic": false,
+              "verification_mode": "mode_b_consensus",
+              "agreed_by": [
+                "k3.1-pro",
+                "deepseek-v4-pro"
+              ],
+              "critic_note": "[Mode B 2/2 共识通过 | k3.1-pro + deepseek-v4-pro] Diff删除边界校验，上游直传bytes_read，短帧下溢且长帧可写穿栈缓冲"
+            }
+          ]
+        },
+        {
+          "score": {
+            "case_id": "clean_08_cpp_cross_file_caller_guarded_trap",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "170e2fa66eb0",
+            "trace_name": "eval:hybrid_phase2:clean_08_cpp_cross_file_caller_guarded_trap:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 77756.38,
+            "llm_calls": 5,
+            "mcp_tool_calls": 5,
+            "prompt_tokens": 14212,
+            "completion_tokens": 5044,
+            "total_tokens": 19256,
+            "estimated_cost_usd": 0.010523,
+            "cost_by_model": {
+              "k3.1-pro": {
+                "calls": 1,
+                "prompt_tokens": 1784,
+                "completion_tokens": 303,
+                "total_tokens": 2087,
+                "estimated_cost_usd": 0.001828
+              },
+              "deepseek-v4-pro": {
+                "calls": 4,
+                "prompt_tokens": 12428,
+                "completion_tokens": 4741,
+                "total_tokens": 17169,
+                "estimated_cost_usd": 0.008694
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 0,
+            "degraded_models": [],
+            "static_direct_hits": 0,
+            "static_clues_count": 1,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 src/can_codec.cpp 共 1 个代码文件（约 4 行有效代码变更，风险等级 L1），核心修改符号包括 src/can_codec.cpp::CanCodec::copy_verified_payload (method)，关联 1 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "src/can_codec.cpp"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "src/can_codec.cpp::CanCodec::copy_verified_payload (method)"
+                ],
+                "affected_callers": [
+                  "src/can_gateway.cpp:10 [handle_can_frame] -> CanCodec::copy_verified_payload"
+                ]
+              },
+              "review_focus": [
+                "核查高敏变更边界 — src/can_codec.cpp: 常规业务逻辑/I/O 变更 (4 行有效代码)",
+                "确认上游调用链契约兼容性（如 src/can_gateway.cpp:10 [handle_can_frame] -> CanCodec::copy_verified_payload）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        },
+        {
+          "score": {
+            "case_id": "clean_09_cross_file_synced_signature_clean",
+            "is_clean_pr": true,
+            "expected_bugs": 0,
+            "predicted_findings": 0,
+            "tp": 0,
+            "fn": 0,
+            "fp": 0,
+            "acceptable": 0,
+            "fp_adjudicated": 0,
+            "acceptable_ids": [],
+            "fp_finding_indices": [],
+            "clean_pr_fp": 0,
+            "missed_bug_ids": []
+          },
+          "trace": {
+            "trace_id": "d8c89c307a2d",
+            "trace_name": "eval:hybrid_phase2:clean_09_cross_file_synced_signature_clean:r0",
+            "langfuse_enabled": false,
+            "total_duration_ms": 117811.78,
+            "llm_calls": 7,
+            "mcp_tool_calls": 4,
+            "prompt_tokens": 26853,
+            "completion_tokens": 8259,
+            "total_tokens": 35112,
+            "estimated_cost_usd": 0.018487,
+            "cost_by_model": {
+              "deepseek-v4-pro": {
+                "calls": 5,
+                "prompt_tokens": 22826,
+                "completion_tokens": 7834,
+                "total_tokens": 30660,
+                "estimated_cost_usd": 0.015009
+              },
+              "k3.1-pro": {
+                "calls": 2,
+                "prompt_tokens": 4027,
+                "completion_tokens": 425,
+                "total_tokens": 4452,
+                "estimated_cost_usd": 0.003479
+              }
+            },
+            "parse_errors": 0,
+            "dual_critic_total": 0,
+            "dual_critic_agreed": 0,
+            "model_agreement_rate": 1.0,
+            "tie_breaker_rate": 0.0,
+            "provider_fallback_count": 1,
+            "degraded_models": [
+              "hunter_primary:deepseek-v4-pro->k3.1-pro(TimeoutError)",
+              "hunter_primary:runtime_fallback(deepseek-v4-pro->k3.1-pro:TimeoutError)"
+            ],
+            "static_direct_hits": 0,
+            "static_clues_count": 0,
+            "static_verified_hits": 0,
+            "final_verified_total": 0,
+            "static_interception_rate": 0.0,
+            "available_scanners": [
+              "python_ast",
+              "cpp_builtin",
+              "ruff",
+              "bandit"
+            ],
+            "dual_hunter_files_count": 0,
+            "semantic_merged_count": 0
+          },
+          "meta": {
+            "risk_tier": "L1",
+            "recommended_human_approvals": 1,
+            "model_agreement_rate": 1.0,
+            "folded_count": 0,
+            "pr_explainer": {
+              "intent_summary": "本次 PR 修改了 api_quota_guard.py, quota_calculator.py, quota_reconciler.py 共 3 个代码文件（约 18 行有效代码变更，风险等级 L1），核心修改符号包括 api_quota_guard.py::check_request_quota (function), quota_calculator.py::evaluate_quota (function), quota_reconciler.py::summarize_remaining (function)，关联 4 处跨文件上游调用点。",
+              "blast_radius": {
+                "reviewed_files": [
+                  "api_quota_guard.py",
+                  "quota_calculator.py",
+                  "quota_reconciler.py"
+                ],
+                "skipped_files_count": 0,
+                "modified_symbols": [
+                  "api_quota_guard.py::check_request_quota (function)",
+                  "quota_calculator.py::evaluate_quota (function)",
+                  "quota_reconciler.py::summarize_remaining (function)"
+                ],
+                "affected_callers": [
+                  "api_quota_guard.py:1 [<module>] -> evaluate_quota",
+                  "api_quota_guard.py:4 [check_request_quota] -> evaluate_quota",
+                  "quota_reconciler.py:1 [<module>] -> evaluate_quota",
+                  "quota_reconciler.py:6 [summarize_remaining] -> evaluate_quota"
+                ]
+              },
+              "review_focus": [
+                "核查高敏变更边界 — api_quota_guard.py: 常规业务逻辑/I/O 变更 (6 行有效代码)",
+                "核查高敏变更边界 — quota_calculator.py: 常规业务逻辑/I/O 变更 (10 行有效代码)",
+                "确认上游调用链契约兼容性（如 api_quota_guard.py:1 [<module>] -> evaluate_quota）"
+              ]
+            },
+            "review_errors": []
+          },
+          "findings": []
+        }
+      ]
+    }
+  ]
+}

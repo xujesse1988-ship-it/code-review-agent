@@ -1,0 +1,9 @@
+{
+  "file": "holdout.json",
+  "sha256": "f85567db1cbf37761280bb39e4d61877e09692c6cf8d63ed640ad1a18fa29f3b",
+  "cases": 15,
+  "bug_prs": 7,
+  "clean_prs": 8,
+  "locked_at": "2026-12-03T19:40:06+08:00",
+  "note": "Locked before any model run on this set. See HOLDOUT_PROTOCOL.md."
+}

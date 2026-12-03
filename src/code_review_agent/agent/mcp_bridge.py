@@ -50,6 +50,7 @@ class MCPToolHub:
         server_modules = {
             "git": "code_review_agent.mcp_servers.git_server",
             "code_intel": "code_review_agent.mcp_servers.code_intel_server",
+            "static_analysis": "code_review_agent.mcp_servers.static_analysis_server",
         }
         try:
             for name, module in server_modules.items():

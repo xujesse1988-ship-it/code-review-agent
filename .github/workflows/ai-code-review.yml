@@ -23,20 +23,51 @@ jobs:
       - name: Sync dependencies
         run: uv sync --python 3.12
 
-      - name: Run AI Code Review Agent
+      - name: Optional Semgrep SARIF Static Scan (Shift-Left Preflight)
+        continue-on-error: true
+        run: |
+          if command -v semgrep >/dev/null 2>&1; then
+            semgrep scan --config auto --sarif --output preflight.sarif --quiet || true
+          fi
+
+      - name: Run AI Code Review Agent (Phase 2 Dual-Hunter + Security Pass + Static Preflight)
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
           LLM_MODEL: ${{ vars.LLM_MODEL || 'gpt-4o-mini' }}
+          HUNTER_PRIMARY_MODEL: ${{ vars.HUNTER_PRIMARY_MODEL || '' }}
+          HUNTER_PRIMARY_API_KEY: ${{ secrets.HUNTER_PRIMARY_API_KEY }}
+          HUNTER_PRIMARY_BASE_URL: ${{ secrets.HUNTER_PRIMARY_BASE_URL }}
+          HUNTER_SECONDARY_MODEL: ${{ vars.HUNTER_SECONDARY_MODEL || '' }}
+          HUNTER_SECONDARY_API_KEY: ${{ secrets.HUNTER_SECONDARY_API_KEY }}
+          HUNTER_SECONDARY_BASE_URL: ${{ secrets.HUNTER_SECONDARY_BASE_URL }}
+          CRITIC_PRIMARY_MODEL: ${{ vars.CRITIC_PRIMARY_MODEL || '' }}
+          CRITIC_PRIMARY_API_KEY: ${{ secrets.CRITIC_PRIMARY_API_KEY }}
+          CRITIC_PRIMARY_BASE_URL: ${{ secrets.CRITIC_PRIMARY_BASE_URL }}
+          CRITIC_SECONDARY_MODEL: ${{ vars.CRITIC_SECONDARY_MODEL || '' }}
+          CRITIC_SECONDARY_API_KEY: ${{ secrets.CRITIC_SECONDARY_API_KEY }}
+          CRITIC_SECONDARY_BASE_URL: ${{ secrets.CRITIC_SECONDARY_BASE_URL }}
+          TIE_BREAKER_MODEL: ${{ vars.TIE_BREAKER_MODEL || '' }}
+          TIE_BREAKER_API_KEY: ${{ secrets.TIE_BREAKER_API_KEY }}
+          TIE_BREAKER_BASE_URL: ${{ secrets.TIE_BREAKER_BASE_URL }}
           ENABLE_CRITIC: "true"
+          ENABLE_CROSS_MODEL: "true"
+          ENABLE_RISK_ROUTING: "true"
+          ENABLE_DUAL_HUNTER: "true"
+          ENABLE_SEMANTIC_DEDUP: "true"
+          ENABLE_SECURITY_PASS: "true"
+          ENABLE_CROSS_FILE_SYNTH: "true"
+          ENABLE_STATIC_PREFLIGHT: "true"
+          SARIF_REPORT_PATH: ${{ hashFiles('preflight.sarif') != '' && 'preflight.sarif' || '' }}
         run: |
           uv run python -m code_review_agent.cli . \
             --base "${{ github.event.pull_request.base.sha }}" \
             --head "${{ github.event.pull_request.head.sha }}" \
             --output-md review_report.md \
             --output-json review_report.json
+          cat review_report.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Post PR Comment
+      - name: Post PR Comment (Risk Tier + PR Explainer + Verified Findings)
         uses: actions/github-script@v7
         if: always() && hashFiles('review_report.md') != ''
         with:
