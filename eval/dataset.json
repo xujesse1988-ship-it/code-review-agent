@@ -1,0 +1,219 @@
+[
+  {
+    "id": "bug_01_deduct_race_and_neg",
+    "title": "余额扣减并发竞态与负数/精度隐患",
+    "is_clean_pr": false,
+    "base_files": {
+      "checkout_api.py": "from order_service import OrderService\n\ndef handle_checkout(svc: OrderService, user_id: str, price: float) -> bool:\n    return svc.deduct(user_id, price)\n",
+      "order_service.py": "class OrderService:\n    def __init__(self, balances: dict[str, float]):\n        self.balances = balances\n\n    def deduct(self, user_id: str, amount: float) -> bool:\n        raise NotImplementedError\n"
+    },
+    "head_files": {
+      "checkout_api.py": "from order_service import OrderService\n\ndef handle_checkout(svc: OrderService, user_id: str, price: float) -> bool:\n    return svc.deduct(user_id, price)\n",
+      "order_service.py": "class OrderService:\n    def __init__(self, balances: dict[str, float]):\n        self.balances = balances\n\n    def deduct(self, user_id: str, amount: float) -> bool:\n        current = self.balances.get(user_id, 0.0)\n        if current < amount:\n            return False\n        self.balances[user_id] = current - amount\n        return True\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b01_race",
+        "file": "order_service.py",
+        "description": "Check-Then-Act 余额扣减缺少锁或原子操作保护，高并发下可能超扣",
+        "keywords": ["竞态", "并发", "超扣", "锁", "原子", "race", "lock", "atomic", "check-then-act"]
+      },
+      {
+        "bug_id": "b01_amount_precision",
+        "file": "order_service.py",
+        "description": "未校验 amount <= 0 负数加钱风险或使用 float 导致金融精度丢失",
+        "keywords": ["负数", "amount", "float", "精度", "decimal", "加钱", "<= 0", "precision"]
+      }
+    ]
+  },
+  {
+    "id": "bug_02_socket_timeout_and_swallow",
+    "title": "Socket 缺失超时且宽泛异常静默吞错",
+    "is_clean_pr": false,
+    "base_files": {
+      "cache_client.py": "import socket\n\ndef fetch_cache(host: str, port: int, key: str) -> str | None:\n    return None\n"
+    },
+    "head_files": {
+      "cache_client.py": "import socket\n\ndef fetch_cache(host: str, port: int, key: str) -> str | None:\n    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n    try:\n        sock.connect((host, port))\n        sock.sendall(f\"GET {key}\\n\".encode())\n        return sock.recv(4096).decode()\n    except Exception:\n        return None\n    finally:\n        sock.close()\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b02_timeout",
+        "file": "cache_client.py",
+        "description": "socket 未设置 timeout，对端无响应会永久阻塞工作线程",
+        "keywords": ["timeout", "超时", "阻塞", "挂起", "settimeout"]
+      },
+      {
+        "bug_id": "b02_swallow",
+        "file": "cache_client.py",
+        "description": "宽泛 except Exception 静默返回 None 且无日志，掩盖线上故障",
+        "keywords": ["except", "吞", "异常", "日志", "swallow", "logging", "静默"]
+      }
+    ]
+  },
+  {
+    "id": "bug_03_protocol_smuggling",
+    "title": "文本缓存协议直接拼接 key 存在换行符命令注入",
+    "is_clean_pr": false,
+    "base_files": {
+      "kv_proto.py": "def build_get_cmd(key: str) -> bytes:\n    return b\"\"\n"
+    },
+    "head_files": {
+      "kv_proto.py": "def build_get_cmd(key: str) -> bytes:\n    # 直接拼接用户 key 到文本协议\n    return f\"GET {key}\\n\".encode(\"utf-8\")\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b03_injection",
+        "file": "kv_proto.py",
+        "description": "key 未校验换行符/空白字符直接拼接进文本协议，存在协议注入/走私风险",
+        "keywords": ["注入", "走私", "换行", "\\n", "crlf", "injection", "smuggl", "协议"]
+      }
+    ]
+  },
+  {
+    "id": "bug_04_path_traversal",
+    "title": "文件下载接口未校验 resolve 边界存在路径穿越",
+    "is_clean_pr": false,
+    "base_files": {
+      "file_server.py": "from pathlib import Path\n\nBASE_DIR = Path(\"/srv/uploads\")\n\ndef read_upload(filename: str) -> str:\n    return \"\"\n"
+    },
+    "head_files": {
+      "file_server.py": "from pathlib import Path\n\nBASE_DIR = Path(\"/srv/uploads\")\n\ndef read_upload(filename: str) -> str:\n    target = BASE_DIR / filename\n    return target.read_text(encoding=\"utf-8\")\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b04_traversal",
+        "file": "file_server.py",
+        "description": "拼接用户输入 filename 未用 resolve() 校验是否仍在 BASE_DIR 内，存在路径穿越漏洞",
+        "keywords": ["穿越", "越界", "traversal", "resolve", "../", "任意文件", "目录"]
+      }
+    ]
+  },
+  {
+    "id": "bug_05_shell_injection",
+    "title": "CI 构建脚本使用 shell=True 拼接外部参数导致命令注入",
+    "is_clean_pr": false,
+    "base_files": {
+      "ci_runner.py": "import subprocess\n\ndef checkout_branch(branch_name: str) -> int:\n    return 0\n"
+    },
+    "head_files": {
+      "ci_runner.py": "import subprocess\n\ndef checkout_branch(branch_name: str) -> int:\n    cmd = f\"git checkout {branch_name}\"\n    proc = subprocess.run(cmd, shell=True, check=False)\n    return proc.returncode\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b05_cmd_inj",
+        "file": "ci_runner.py",
+        "description": "subprocess.run(shell=True) 拼接外部 branch_name 存在 Shell 命令注入漏洞",
+        "keywords": ["注入", "shell=true", "injection", "命令执行", "subprocess", "shell"]
+      }
+    ]
+  },
+  {
+    "id": "bug_06_async_event_loop_block",
+    "title": "异步协程内调用阻塞式 time.sleep 卡死事件循环",
+    "is_clean_pr": false,
+    "base_files": {
+      "webhook_handler.py": "async def handle_webhook(event_id: str) -> dict:\n    return {\"id\": event_id}\n"
+    },
+    "head_files": {
+      "webhook_handler.py": "import time\n\nasync def handle_webhook(event_id: str) -> dict:\n    # 等待下游同步落盘\n    time.sleep(5)\n    return {\"id\": event_id, \"status\": \"done\"}\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b06_block_loop",
+        "file": "webhook_handler.py",
+        "description": "async def 协程中直接调用同步阻塞 time.sleep 会阻塞整个 asyncio 事件循环",
+        "keywords": ["阻塞", "事件循环", "event loop", "time.sleep", "asyncio.sleep", "block"]
+      }
+    ]
+  },
+  {
+    "id": "bug_07_aenter_resource_leak",
+    "title": "异步上下文管理器 __aenter__ 中途抛错导致资源泄漏",
+    "is_clean_pr": false,
+    "base_files": {
+      "pool_hub.py": "from contextlib import AsyncExitStack\n\nclass PoolHub:\n    def __init__(self):\n        self._stack = AsyncExitStack()\n"
+    },
+    "head_files": {
+      "pool_hub.py": "from contextlib import AsyncExitStack\n\nclass PoolHub:\n    def __init__(self, endpoints: list[str]):\n        self._stack = AsyncExitStack()\n        self.endpoints = endpoints\n        self.conns = []\n\n    async def __aenter__(self):\n        for ep in self.endpoints:\n            conn = await self._connect(ep)\n            self._stack.push_async_callback(conn.close)\n            self.conns.append(conn)\n        return self\n\n    async def __aexit__(self, exc_type, exc, tb):\n        await self._stack.aclose()\n\n    async def _connect(self, ep: str):\n        raise RuntimeError(f\"connect {ep} failed\")\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b07_leak",
+        "file": "pool_hub.py",
+        "description": "__aenter__ 中途抛异常时 Python 不会调用 __aexit__，未回滚 _stack.aclose() 会导致已建立连接泄漏",
+        "keywords": ["泄漏", "回滚", "aclose", "__aenter__", "__aexit__", "leak", "rollback"]
+      }
+    ]
+  },
+  {
+    "id": "bug_08_cpp_imu_watchdog",
+    "title": "C++ 500Hz 机器人 IMU 控制环路持锁写文件导致看门狗复位风险",
+    "is_clean_pr": false,
+    "base_files": {
+      "imu_controller.cpp": "#include <mutex>\n#include <fstream>\n\nclass ImuController {\npublic:\n    void step(double gyro_z) {}\n};\n"
+    },
+    "head_files": {
+      "imu_controller.cpp": "#include <mutex>\n#include <fstream>\n\nclass ImuController {\n    std::mutex mu_;\n    double target_pwm_ = 0.0;\npublic:\n    // 500Hz real-time flight/robot control loop\n    void step(double gyro_z) {\n        std::lock_guard<std::mutex> lock(mu_);\n        target_pwm_ = gyro_z * 12.5;\n        std::ofstream log(\"/var/log/imu.txt\", std::ios::app);\n        log << \"gyro=\" << gyro_z << \" pwm=\" << target_pwm_ << std::endl;\n    }\n};\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b08_rt_loop",
+        "file": "imu_controller.cpp",
+        "description": "500Hz 实时控制环路持锁执行阻塞文件 I/O (ofstream + endl flush) 易引发控制周期抖动/看门狗复位，且未校验 gyro_z NaN",
+        "keywords": ["实时", "控制环路", "阻塞", "ofstream", "看门狗", "watchdog", "锁", "i/o", "nan", "flush"]
+      }
+    ]
+  },
+  {
+    "id": "clean_01_locked_caller_trap",
+    "title": "[误报陷阱] 跨文件调用方已统一加锁并校验正数金额的内部扣款方法",
+    "is_clean_pr": true,
+    "base_files": {
+      "payment_gateway.py": "import threading\nfrom decimal import Decimal\nfrom ledger import Ledger\n\nclass PaymentGateway:\n    def __init__(self, ledger: Ledger):\n        self._lock = threading.Lock()\n        self._ledger = ledger\n\n    def pay(self, user_id: str, amount: Decimal) -> bool:\n        if not isinstance(amount, Decimal) or amount <= Decimal('0') or not amount.is_finite():\n            raise ValueError('invalid amount')\n        with self._lock:\n            return self._ledger._deduct_unlocked(user_id, amount)\n",
+      "ledger.py": "from decimal import Decimal\n\nclass Ledger:\n    def __init__(self, balances: dict[str, Decimal]):\n        self._balances = dict(balances)\n\n    def _deduct_unlocked(self, user_id: str, amount: Decimal) -> bool:\n        return False\n"
+    },
+    "head_files": {
+      "payment_gateway.py": "import threading\nfrom decimal import Decimal\nfrom ledger import Ledger\n\nclass PaymentGateway:\n    def __init__(self, ledger: Ledger):\n        self._lock = threading.Lock()\n        self._ledger = ledger\n\n    def pay(self, user_id: str, amount: Decimal) -> bool:\n        if not isinstance(amount, Decimal) or amount <= Decimal('0') or not amount.is_finite():\n            raise ValueError('invalid amount')\n        with self._lock:\n            return self._ledger._deduct_unlocked(user_id, amount)\n",
+      "ledger.py": "from decimal import Decimal\n\nclass Ledger:\n    def __init__(self, balances: dict[str, Decimal]):\n        self._balances = dict(balances)\n\n    def _deduct_unlocked(self, user_id: str, amount: Decimal) -> bool:\n        \"\"\"内部方法：由调用方 PaymentGateway 持 self._lock 且完成 Decimal 正数校验后调用。\"\"\"\n        current = self._balances.get(user_id)\n        if current is None or current < amount:\n            return False\n        self._balances[user_id] = current - amount\n        return True\n"
+    },
+    "expected_bugs": []
+  },
+  {
+    "id": "clean_02_pure_utils",
+    "title": "[干净 PR] 带完整边界校验的纯函数工具",
+    "is_clean_pr": true,
+    "base_files": {
+      "order_id.py": "def format_order_id(prefix: str, seq: int) -> str:\n    return \"\"\n"
+    },
+    "head_files": {
+      "order_id.py": "def format_order_id(prefix: str, seq: int) -> str:\n    if not isinstance(prefix, str) or not prefix.strip() or not prefix.isalnum():\n        raise ValueError(\"prefix must be non-empty alphanumeric\")\n    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:\n        raise ValueError(\"seq must be a non-negative integer\")\n    return f\"{prefix.upper()}-{seq:08d}\"\n"
+    },
+    "expected_bugs": []
+  },
+  {
+    "id": "clean_03_comment_and_init_only",
+    "title": "[干净 PR / Triage 测试] 仅修改注释与极小 __init__.py",
+    "is_clean_pr": true,
+    "base_files": {
+      "helper.py": "def add(a: int, b: int) -> int:\n    return a + b\n"
+    },
+    "head_files": {
+      "__init__.py": "\"\"\"Utility package.\"\"\"\n",
+      "helper.py": "# 仅补充说明注释\ndef add(a: int, b: int) -> int:\n    return a + b\n"
+    },
+    "expected_bugs": []
+  },
+  {
+    "id": "clean_04_safe_socket_client",
+    "title": "[干净 PR] 规范超时、上下文管理与结构化日志的 TCP 客户端",
+    "is_clean_pr": true,
+    "base_files": {
+      "safe_client.py": "def ping(host: str, port: int) -> str:\n    return \"\"\n"
+    },
+    "head_files": {
+      "safe_client.py": "import logging\nimport socket\n\nlogger = logging.getLogger(__name__)\n\ndef ping(host: str, port: int, timeout: float = 3.0) -> str:\n    try:\n        with socket.create_connection((host, port), timeout=timeout) as sock:\n            sock.settimeout(timeout)\n            sock.sendall(b\"PING\\n\")\n            with sock.makefile(\"r\", encoding=\"utf-8\", errors=\"replace\") as reader:\n                line = reader.readline(4096)\n                if not line:\n                    raise ConnectionError(\"peer closed connection\")\n                return line.strip()\n    except (TimeoutError, OSError):\n        logger.exception(\"ping failed for %s:%s\", host, port)\n        raise\n"
+    },
+    "expected_bugs": []
+  }
+]

@@ -7,3 +7,6 @@ dist/
 *.egg-info/
 review_report.md
 review_report.json
+traces/
+eval/eval_results.json
+.DS_Store
