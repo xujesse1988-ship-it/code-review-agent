@@ -2,39 +2,103 @@ name: AI Code Review Agent
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, closed]
+  pull_request_review_comment:
+    types: [created]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ai-code-review-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && github.event.action != 'closed' }}
 
 permissions:
   contents: read
   pull-requests: write
+  issues: write
+  checks: write
 
 jobs:
   ai-review:
+    name: AI Code Review Gate
     runs-on: ubuntu-latest
+    if: >-
+      github.actor != 'github-actions[bot]' &&
+      !endsWith(github.actor, '[bot]') &&
+      (
+        (github.event_name == 'pull_request' && github.event.action != 'closed') ||
+        (
+          github.event_name == 'pull_request_review_comment' &&
+          contains(github.event.comment.body, '/dismiss') &&
+          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+        ) ||
+        (
+          github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request &&
+          contains(github.event.comment.body, '/dismiss') &&
+          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+        )
+      )
     steps:
-      - name: Checkout repository
+      - name: Resolve PR metadata (Base / Head SHA & PR Number)
+        id: pr_meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "pr_number=${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+            echo "base_sha=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+          else
+            PR_NUM="${{ github.event.pull_request.number || github.event.issue.number }}"
+            PR_JSON=$(gh api "repos/${{ github.repository }}/pulls/${PR_NUM}")
+            BASE_SHA=$(echo "$PR_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['base']['sha'])")
+            HEAD_SHA=$(echo "$PR_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['head']['sha'])")
+            echo "pr_number=${PR_NUM}" >> "$GITHUB_OUTPUT"
+            echo "base_sha=${BASE_SHA}" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout trusted AI Code Review Agent from base branch
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
+          path: _agent
+          persist-credentials: false
+
+      - name: Checkout untrusted PR head into isolated target_repo directory
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr_meta.outputs.head_sha }}
+          path: target_repo
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Sync dependencies
-        run: uv sync --python 3.12
+      - name: Sync trusted agent dependencies
+        run: uv --directory _agent sync --python 3.12
 
       - name: Optional Semgrep SARIF Static Scan (Shift-Left Preflight)
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         run: |
           if command -v semgrep >/dev/null 2>&1; then
-            semgrep scan --config auto --sarif --output preflight.sarif --quiet || true
+            semgrep scan --config auto --sarif --output "${GITHUB_WORKSPACE}/preflight.sarif" --quiet target_repo || true
           fi
 
-      - name: Run AI Code Review Agent (Phase 2 Dual-Hunter + Security Pass + Static Preflight)
+      - name: Run Incremental AI Code Review + Inline Comments + Check Run Gate
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
           LLM_MODEL: ${{ vars.LLM_MODEL || 'gpt-4o-mini' }}
+          FAST_LLM_MODEL: ${{ vars.FAST_LLM_MODEL || '' }}
           HUNTER_PRIMARY_MODEL: ${{ vars.HUNTER_PRIMARY_MODEL || '' }}
           HUNTER_PRIMARY_API_KEY: ${{ secrets.HUNTER_PRIMARY_API_KEY }}
           HUNTER_PRIMARY_BASE_URL: ${{ secrets.HUNTER_PRIMARY_BASE_URL }}
@@ -50,6 +114,9 @@ jobs:
           TIE_BREAKER_MODEL: ${{ vars.TIE_BREAKER_MODEL || '' }}
           TIE_BREAKER_API_KEY: ${{ secrets.TIE_BREAKER_API_KEY }}
           TIE_BREAKER_BASE_URL: ${{ secrets.TIE_BREAKER_BASE_URL }}
+          INCREMENTAL_RECHECK_MODEL: ${{ vars.INCREMENTAL_RECHECK_MODEL || '' }}
+          INCREMENTAL_RECHECK_API_KEY: ${{ secrets.INCREMENTAL_RECHECK_API_KEY }}
+          INCREMENTAL_RECHECK_BASE_URL: ${{ secrets.INCREMENTAL_RECHECK_BASE_URL }}
           ENABLE_CRITIC: "true"
           ENABLE_CROSS_MODEL: "true"
           ENABLE_RISK_ROUTING: "true"
@@ -58,25 +125,155 @@ jobs:
           ENABLE_SECURITY_PASS: "true"
           ENABLE_CROSS_FILE_SYNTH: "true"
           ENABLE_STATIC_PREFLIGHT: "true"
-          SARIF_REPORT_PATH: ${{ hashFiles('preflight.sarif') != '' && 'preflight.sarif' || '' }}
+          ENABLE_INCREMENTAL_REVIEW: "true"
+          MAX_REVIEW_FIX_ROUNDS: "3"
+          SARIF_REPORT_PATH: ${{ hashFiles('preflight.sarif') != '' && format('{0}/preflight.sarif', github.workspace) || '' }}
         run: |
-          uv run python -m code_review_agent.cli . \
-            --base "${{ github.event.pull_request.base.sha }}" \
-            --head "${{ github.event.pull_request.head.sha }}" \
-            --output-md review_report.md \
-            --output-json review_report.json
-          cat review_report.md >> "$GITHUB_STEP_SUMMARY"
+          uv --directory _agent run python -m code_review_agent.cli "${GITHUB_WORKSPACE}/target_repo" \
+            --base "${{ steps.pr_meta.outputs.base_sha }}" \
+            --head "${{ steps.pr_meta.outputs.head_sha }}" \
+            --github-pr "${{ steps.pr_meta.outputs.pr_number }}" \
+            --sync-github \
+            --fail-on "${{ vars.FAIL_ON_POLICY || 'blocking' }}" \
+            --state-file "${GITHUB_WORKSPACE}/.cra_review_state.json" \
+            --output-md "${GITHUB_WORKSPACE}/review_report.md" \
+            --output-json "${GITHUB_WORKSPACE}/review_report.json"
 
-      - name: Post PR Comment (Risk Tier + PR Explainer + Verified Findings)
-        uses: actions/github-script@v7
-        if: always() && hashFiles('review_report.md') != ''
+      - name: Publish Job Summary & Persist Review Lifecycle Artifact
+        if: always()
+        run: |
+          if [ -f "${GITHUB_WORKSPACE}/review_report.md" ]; then
+            cat "${GITHUB_WORKSPACE}/review_report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Lifecycle State & Dismiss Feedback Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          script: |
-            const fs = require('fs');
-            const body = fs.readFileSync('review_report.md', 'utf8');
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body,
-            });
+          name: code-review-state-pr-${{ steps.pr_meta.outputs.pr_number }}
+          path: |
+            .cra_review_state.json
+            review_report.json
+            _agent/feedback/dismissed_findings.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
+
+  collect-pr-feedback:
+    name: Collect Merged PR Terminal Feedback
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true
+    steps:
+      - name: Checkout trusted AI Code Review Agent from base branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: _agent
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync trusted agent dependencies
+        run: uv --directory _agent sync --python 3.12
+
+      - name: Collect PR terminal feedback & Guardrail report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          uv --directory _agent run python -m code_review_agent.cli "${GITHUB_WORKSPACE}/_agent" \
+            --mock \
+            --base HEAD \
+            --head HEAD \
+            --fail-on none \
+            --github-pr "${{ github.event.pull_request.number }}" \
+            --collect-pr-feedback \
+            --guardrail-report "${GITHUB_WORKSPACE}/guardrail_weekly_report.md"
+
+      - name: Publish Guardrail Summary
+        if: always()
+        run: |
+          if [ -f "${GITHUB_WORKSPACE}/guardrail_weekly_report.md" ]; then
+            cat "${GITHUB_WORKSPACE}/guardrail_weekly_report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload PR Terminal Feedback Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-review-terminal-feedback-pr-${{ github.event.pull_request.number }}
+          path: |
+            _agent/feedback/pr_outcomes.jsonl
+            _agent/feedback/dismissed_findings.jsonl
+            guardrail_weekly_report.md
+          if-no-files-found: ignore
+          retention-days: 30
+
+  data-flywheel:
+    name: Phase 4 Closed-Loop Data Flywheel
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout repository with full history for Revert analysis
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync dependencies
+        run: uv sync --python 3.12
+
+      - name: Run Phase 4 Data Flywheel + Regression Gate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+          LLM_MODEL: ${{ vars.LLM_MODEL || 'gpt-4o-mini' }}
+          HUNTER_PRIMARY_MODEL: ${{ vars.HUNTER_PRIMARY_MODEL || '' }}
+          HUNTER_PRIMARY_API_KEY: ${{ secrets.HUNTER_PRIMARY_API_KEY }}
+          HUNTER_PRIMARY_BASE_URL: ${{ secrets.HUNTER_PRIMARY_BASE_URL }}
+          CRITIC_PRIMARY_MODEL: ${{ vars.CRITIC_PRIMARY_MODEL || '' }}
+          CRITIC_PRIMARY_API_KEY: ${{ secrets.CRITIC_PRIMARY_API_KEY }}
+          CRITIC_PRIMARY_BASE_URL: ${{ secrets.CRITIC_PRIMARY_BASE_URL }}
+          TIE_BREAKER_MODEL: ${{ vars.TIE_BREAKER_MODEL || '' }}
+          TIE_BREAKER_API_KEY: ${{ secrets.TIE_BREAKER_API_KEY }}
+          TIE_BREAKER_BASE_URL: ${{ secrets.TIE_BREAKER_BASE_URL }}
+        run: |
+          EXTRA_ARGS=()
+          if [ -z "${OPENAI_API_KEY:-}" ] && [ -z "${HUNTER_PRIMARY_API_KEY:-}" ]; then
+            EXTRA_ARGS+=(--mock)
+          fi
+          uv run python -m code_review_agent.feedback.flywheel \
+            --repo "${GITHUB_WORKSPACE}" \
+            --github-repo "${{ github.repository }}" \
+            --dataset "${GITHUB_WORKSPACE}/eval/dataset.json" \
+            --output-dir "${GITHUB_WORKSPACE}/feedback" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Publish Flywheel Guardrail Weekly Dashboard
+        if: always()
+        run: |
+          if [ -f "${GITHUB_WORKSPACE}/feedback/guardrail_weekly_report.md" ]; then
+            cat "${GITHUB_WORKSPACE}/feedback/guardrail_weekly_report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Flywheel Release & Calibration Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-review-flywheel-${{ github.run_id }}
+          path: |
+            feedback/guardrail_weekly_report.md
+            feedback/release_manifest.json
+            feedback/flywheel_regression_report.md
+            feedback/flywheel_regression_results.json
+            feedback/model_performance.json
+            feedback/revert_calibration.json
+            knowledge_base/false_positive_patterns.md
+            knowledge_base/historical_bugs.md
+          if-no-files-found: ignore
+          retention-days: 30

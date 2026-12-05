@@ -85,7 +85,7 @@ _COMPILED_CONCEPTS: tuple[tuple[str, tuple[tuple[str, re.Pattern[str] | None], .
 )
 
 IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
-BOILERPLATE_TAG_RE = re.compile(r"（Skills=.*?）")
+BOILERPLATE_TAG_RE = re.compile(r"（Skills=.*\]）")
 
 
 class _UnionFind:
@@ -500,6 +500,17 @@ def _merge_cluster_items(
         max_conf = min(0.99, round(max_conf + 0.04, 3))
 
     primary_file = str(primary.get("file", ""))
+    is_cross_file = any(bool(it.get("cross_file")) for it in items) or len(files_in_group) > 1
+    merged_related: list[str] = []
+    for f_cand in sorted(files_in_group - {primary_file}):
+        if f_cand and f_cand not in merged_related:
+            merged_related.append(f_cand)
+    for it in items:
+        for rf in it.get("related_files") or []:
+            rf_str = str(rf or "").strip()
+            if rf_str and rf_str != primary_file and rf_str not in merged_related:
+                merged_related.append(rf_str)
+
     in_dual_hunter_file = primary_file in l2_dual_hunter_files
     # 防误报爆炸核心标记：在 L2 双异构猎手文件上，若仅被单个 Hunter 独报（无第二模型或静态工具佐证），标记 solo_hunter=True
     solo_hunter = bool(in_dual_hunter_file and not ensemble_consensus and not is_deterministic)
@@ -518,7 +529,10 @@ def _merge_cluster_items(
         "ensemble_consensus": ensemble_consensus,
         "solo_hunter": solo_hunter,
         "deterministic": is_deterministic,
+        "cross_file": is_cross_file,
     }
+    if merged_related:
+        merged["related_files"] = merged_related[:8]
     if blocking_sec:
         merged["blocking_security"] = True
 

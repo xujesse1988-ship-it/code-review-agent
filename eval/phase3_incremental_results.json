@@ -1,0 +1,308 @@
+{
+  "summary": {
+    "mode": "Mock (Deterministic)",
+    "scenarios": 6,
+    "total_steps": 15,
+    "followup_pushes": 9,
+    "step_lifecycle_accuracy": 1.0,
+    "auto_resolve_accuracy": 1.0,
+    "gate_accuracy": 1.0,
+    "avg_followup_full_tokens": 4476.7,
+    "avg_followup_incremental_tokens": 1555.6,
+    "avg_followup_token_savings_ratio": 0.6525,
+    "dod_token_reduction_60pct_met": true
+  },
+  "scenarios": [
+    {
+      "id": "inc_01_l2_jwt_dual_bug_two_step_fix",
+      "title": "[L2 双缺陷分步收敛] 4文件鉴权 PR：Commit1 引入签名绕过+IDOR -> Commit2 先修签名 -> Commit3 再修租户越权",
+      "steps": [
+        {
+          "step": 1,
+          "commit_id": "c1_introduce_dual_auth_bugs",
+          "review_mode": "full",
+          "full_rerun_tokens": 5850,
+          "incremental_tokens": 5850,
+          "token_savings_ratio": 0.0,
+          "actual_open": 2,
+          "expected_open": 2,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "failure",
+          "expected_gate": "failure",
+          "passed": true
+        },
+        {
+          "step": 2,
+          "commit_id": "c2_fix_signature_only",
+          "review_mode": "incremental",
+          "full_rerun_tokens": 5850,
+          "incremental_tokens": 2370,
+          "token_savings_ratio": 0.5949,
+          "actual_open": 1,
+          "expected_open": 1,
+          "actual_auto_resolved": 1,
+          "expected_auto_resolved": 1,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "failure",
+          "expected_gate": "failure",
+          "passed": true
+        },
+        {
+          "step": 3,
+          "commit_id": "c3_fix_tenant_idor",
+          "review_mode": "incremental",
+          "full_rerun_tokens": 5500,
+          "incremental_tokens": 2170,
+          "token_savings_ratio": 0.6055,
+          "actual_open": 0,
+          "expected_open": 0,
+          "actual_auto_resolved": 1,
+          "expected_auto_resolved": 1,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "success",
+          "expected_gate": "success",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "inc_02_payment_untouched_carryover_then_fix",
+      "title": "[防绕过延续 + 增量修复] 4文件账本 PR：Commit2 改无关文件不得绕过门禁 -> Commit3 加锁与 Decimal 修复消警",
+      "steps": [
+        {
+          "step": 1,
+          "commit_id": "c1_introduce_deduct_race",
+          "review_mode": "full",
+          "full_rerun_tokens": 5850,
+          "incremental_tokens": 5850,
+          "token_savings_ratio": 0.0,
+          "actual_open": 1,
+          "expected_open": 1,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "failure",
+          "expected_gate": "failure",
+          "passed": true
+        },
+        {
+          "step": 2,
+          "commit_id": "c2_unrelated_receipt_tweak",
+          "review_mode": "incremental",
+          "full_rerun_tokens": 5850,
+          "incremental_tokens": 1970,
+          "token_savings_ratio": 0.6632,
+          "actual_open": 1,
+          "expected_open": 1,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "failure",
+          "expected_gate": "failure",
+          "passed": true
+        },
+        {
+          "step": 3,
+          "commit_id": "c3_fix_lock_and_decimal",
+          "review_mode": "incremental",
+          "full_rerun_tokens": 5500,
+          "incremental_tokens": 2170,
+          "token_savings_ratio": 0.6055,
+          "actual_open": 0,
+          "expected_open": 0,
+          "actual_auto_resolved": 1,
+          "expected_auto_resolved": 1,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "success",
+          "expected_gate": "success",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "inc_03_static_yaml_and_ssrf_zero_token_recheck",
+      "title": "[静态直通 + 安全专审消警] 4文件插件系统 PR：Commit1 引入 yaml.load 与 SSRF -> Commit2 一次性修复",
+      "steps": [
+        {
+          "step": 1,
+          "commit_id": "c1_introduce_yaml_and_ssrf",
+          "review_mode": "full",
+          "full_rerun_tokens": 3810,
+          "incremental_tokens": 3810,
+          "token_savings_ratio": 0.0,
+          "actual_open": 2,
+          "expected_open": 2,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "failure",
+          "expected_gate": "failure",
+          "passed": true
+        },
+        {
+          "step": 2,
+          "commit_id": "c2_fix_safe_load_and_ssrf_allowlist",
+          "review_mode": "incremental",
+          "full_rerun_tokens": 2750,
+          "incremental_tokens": 2170,
+          "token_savings_ratio": 0.2109,
+          "actual_open": 0,
+          "expected_open": 0,
+          "actual_auto_resolved": 2,
+          "expected_auto_resolved": 2,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "success",
+          "expected_gate": "success",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "inc_04_cpp_telemetry_underflow_incremental_fix",
+      "title": "[C++ 跨文件漏洞消警] 4文件嵌入式遥测 PR：Commit1 漏下界导致下溢 -> Commit2 补齐上下界消警",
+      "steps": [
+        {
+          "step": 1,
+          "commit_id": "c1_drop_bounds_check",
+          "review_mode": "full",
+          "full_rerun_tokens": 2690,
+          "incremental_tokens": 2690,
+          "token_savings_ratio": 0.0,
+          "actual_open": 1,
+          "expected_open": 1,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "failure",
+          "expected_gate": "failure",
+          "passed": true
+        },
+        {
+          "step": 2,
+          "commit_id": "c2_restore_bounds_guard",
+          "review_mode": "incremental",
+          "full_rerun_tokens": 1560,
+          "incremental_tokens": 980,
+          "token_savings_ratio": 0.3718,
+          "actual_open": 0,
+          "expected_open": 0,
+          "actual_auto_resolved": 1,
+          "expected_auto_resolved": 1,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "success",
+          "expected_gate": "success",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "inc_05_sql_whitelist_fix_and_comment_only_push",
+      "title": "[SQL 注入修复 + 纯注释增量跳过] 4文件审计仓 PR：Commit2 白名单修复 -> Commit3 补注释 0 Token 通过",
+      "steps": [
+        {
+          "step": 1,
+          "commit_id": "c1_introduce_order_by_sqli",
+          "review_mode": "full",
+          "full_rerun_tokens": 4660,
+          "incremental_tokens": 4660,
+          "token_savings_ratio": 0.0,
+          "actual_open": 1,
+          "expected_open": 1,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "failure",
+          "expected_gate": "failure",
+          "passed": true
+        },
+        {
+          "step": 2,
+          "commit_id": "c2_fix_order_by_whitelist",
+          "review_mode": "incremental",
+          "full_rerun_tokens": 4310,
+          "incremental_tokens": 2170,
+          "token_savings_ratio": 0.4965,
+          "actual_open": 0,
+          "expected_open": 0,
+          "actual_auto_resolved": 1,
+          "expected_auto_resolved": 1,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "success",
+          "expected_gate": "success",
+          "passed": true
+        },
+        {
+          "step": 3,
+          "commit_id": "c3_add_comment_note",
+          "review_mode": "incremental",
+          "full_rerun_tokens": 4310,
+          "incremental_tokens": 0,
+          "token_savings_ratio": 1.0,
+          "actual_open": 0,
+          "expected_open": 0,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "success",
+          "expected_gate": "success",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "inc_06_dismiss_directive_same_sha_unblock",
+      "title": "[人工 /dismiss 豁免闭环] 4文件构建执行器 PR：Commit1 红灯拦截 -> 同 Commit 回复 /dismiss 零 Token 转绿灯",
+      "steps": [
+        {
+          "step": 1,
+          "commit_id": "c1_shell_runner",
+          "review_mode": "full",
+          "full_rerun_tokens": 4660,
+          "incremental_tokens": 4660,
+          "token_savings_ratio": 0.0,
+          "actual_open": 1,
+          "expected_open": 1,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 0,
+          "expected_dismissed": 0,
+          "actual_gate": "failure",
+          "expected_gate": "failure",
+          "passed": true
+        },
+        {
+          "step": 2,
+          "commit_id": "c1_same_sha_dismiss_comment",
+          "review_mode": "same_sha_recheck",
+          "full_rerun_tokens": 4660,
+          "incremental_tokens": 0,
+          "token_savings_ratio": 1.0,
+          "actual_open": 0,
+          "expected_open": 0,
+          "actual_auto_resolved": 0,
+          "expected_auto_resolved": 0,
+          "actual_dismissed": 1,
+          "expected_dismissed": 1,
+          "actual_gate": "success",
+          "expected_gate": "success",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -22,6 +23,31 @@ from typing import Any
 from code_review_agent.config import DEFAULT_SENSITIVE_PATH_PATTERNS
 
 TIER_RANK = {"L0": 0, "L1": 1, "L2": 2}
+
+GENERIC_SOURCE_ROOTS: frozenset[str] = frozenset(
+    {"src", "app", "lib", "pkg", "packages", "services", "modules", "internal", "cmd", "include"}
+)
+
+RISK_TIER_TO_PR_LABEL: dict[str, str] = {
+    "L0": "risk:low",
+    "L1": "risk:medium",
+    "L2": "risk:high",
+}
+
+PR_RISK_LABEL_SPECS: dict[str, dict[str, str]] = {
+    "risk:low": {
+        "color": "0e8a16",
+        "description": "AI Code Review L0: 低风险局部/测试变更（快速通道）",
+    },
+    "risk:medium": {
+        "color": "fbca04",
+        "description": "AI Code Review L1: 常规业务逻辑变更（标准异构审验）",
+    },
+    "risk:high": {
+        "color": "d93f0b",
+        "description": "AI Code Review L2: 敏感路径/高危特征变更（双猎手+双审仲裁+CODEOWNERS）",
+    },
+}
 
 L2_DIFF_SIGNALS: tuple[tuple[str, str], ...] = (
     ("shell=true", "Diff 包含 shell=True 子进程执行高危特征"),
@@ -128,6 +154,114 @@ CRITICAL_OWNER_KEYWORDS: tuple[str, ...] = (
     "embedded",
     "safety",
 )
+
+
+@dataclass(frozen=True)
+class RiskCalibrationPolicy:
+    """Phase 4：按线上逃逸 Revert 率自动校准的风险分级阈值策略。"""
+
+    extra_sensitive_patterns: tuple[str, ...] = ()
+    file_l2_line_threshold: int = 150
+    pr_l2_line_threshold: int = 300
+    pr_l2_file_count_threshold: int = 8
+    l0_max_lines: int = 8
+    escaped_revert_rate: float = 0.0
+    calibration_notes: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def calibrate_risk_policy_from_feedback(
+    feedback_dir: str | Path | None = None,
+    *,
+    guardrail_metrics: dict[str, Any] | None = None,
+    slo_max_escaped_revert_rate: float = 0.02,
+) -> RiskCalibrationPolicy:
+    """
+    Phase 4（阈值按 Revert 率校准）：
+    1. 若存在已固化的 `feedback/revert_calibration.json` 且未传入实时 `guardrail_metrics`，优先加载；
+    2. 否则根据 `escaped_revert_rate` 与 `path_revert_hotspots` 动态收紧阈值：
+       - 任何发生过审查放行后逃逸 Revert 的目录前缀自动追加进 `extra_sensitive_patterns`（后续触及自动升 L2）；
+       - 若全局 `escaped_revert_rate > 2%`（突破 SLO），收紧 L2 行数门限（150 -> 100 / 300 -> 200）并压窄 L0 免审窗口（8 -> 4）。
+    """
+    if guardrail_metrics is None and feedback_dir:
+        cal_file = Path(feedback_dir) / "revert_calibration.json"
+        if cal_file.is_file():
+            try:
+                raw = json.loads(cal_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    filtered_extra = tuple(
+                        str(p)
+                        for p in (raw.get("extra_sensitive_patterns") or ())
+                        if str(p).strip().strip("/").lower() not in GENERIC_SOURCE_ROOTS
+                    )
+                    return RiskCalibrationPolicy(
+                        extra_sensitive_patterns=filtered_extra,
+                        file_l2_line_threshold=int(raw.get("file_l2_line_threshold", 150)),
+                        pr_l2_line_threshold=int(raw.get("pr_l2_line_threshold", 300)),
+                        pr_l2_file_count_threshold=int(raw.get("pr_l2_file_count_threshold", 8)),
+                        l0_max_lines=int(raw.get("l0_max_lines", 8)),
+                        escaped_revert_rate=float(raw.get("escaped_revert_rate", 0.0)),
+                        calibration_notes=tuple(raw.get("calibration_notes") or ()),
+                    )
+            except (OSError, ValueError, TypeError):
+                pass
+
+    if guardrail_metrics is None and feedback_dir:
+        from code_review_agent.observability.tracer import aggregate_guardrail_metrics
+
+        f_path = Path(feedback_dir)
+        if (f_path / "pr_outcomes.jsonl").is_file() or (f_path / "revert_events.jsonl").is_file():
+            guardrail_metrics = aggregate_guardrail_metrics(feedback_dir=f_path)
+
+    if not guardrail_metrics:
+        return RiskCalibrationPolicy()
+
+    rev_rate = float(guardrail_metrics.get("escaped_revert_rate", 0.0) or 0.0)
+    hotspots = guardrail_metrics.get("path_revert_hotspots") or []
+    extra_pats: list[str] = []
+    notes: list[str] = []
+
+    for h in hotspots:
+        reverted_prs = int(h.get("reverted_prs", 0) or 0)
+        raw_h_rate = h.get("revert_rate")
+        if raw_h_rate is not None:
+            h_rev_rate = float(raw_h_rate or 0.0)
+        elif h.get("total_prs") is not None:
+            h_rev_rate = reverted_prs / max(1, int(h.get("total_prs") or 0))
+        else:
+            h_rev_rate = 1.0
+        if not (reverted_prs >= 2 or (reverted_prs >= 1 and h_rev_rate >= 0.10)):
+            continue
+        pref = str(h.get("path_prefix") or "").strip().strip("/")
+        if not pref or pref.lower() in GENERIC_SOURCE_ROOTS:
+            continue
+        pat = f"{pref}/" if "." not in pref else pref
+        if pat not in extra_pats:
+            extra_pats.append(pat)
+    if extra_pats:
+        notes.append(f"Revert 热点目录自动晋升 L2 敏感路径: {', '.join(extra_pats)}")
+
+    if rev_rate > slo_max_escaped_revert_rate:
+        notes.append(
+            f"全局逃逸 Revert 率 ({rev_rate*100:.1f}%) 超出 SLO ({slo_max_escaped_revert_rate*100:.1f}%)，收紧 L2/L0 行数阈值"
+        )
+        return RiskCalibrationPolicy(
+            extra_sensitive_patterns=tuple(extra_pats),
+            file_l2_line_threshold=100,
+            pr_l2_line_threshold=200,
+            pr_l2_file_count_threshold=5,
+            l0_max_lines=4,
+            escaped_revert_rate=rev_rate,
+            calibration_notes=tuple(notes),
+        )
+
+    return RiskCalibrationPolicy(
+        extra_sensitive_patterns=tuple(extra_pats),
+        escaped_revert_rate=rev_rate,
+        calibration_notes=tuple(notes),
+    )
 
 
 @dataclass(frozen=True)
@@ -266,8 +400,14 @@ def classify_file_risk(
     diff_text: str,
     codeowners_rules: list[tuple[str, list[str]]] | None = None,
     sensitive_patterns: tuple[str, ...] = DEFAULT_SENSITIVE_PATH_PATTERNS,
+    calibration: RiskCalibrationPolicy | None = None,
 ) -> FileRiskAssessment:
-    """结合路径敏感度、Diff 高危特征、变更行数与 CODEOWNERS 判定单文件风险等级。"""
+    """结合路径敏感度、Diff 高危特征、变更行数、CODEOWNERS 及 Revert 校准策略判定单文件风险等级。"""
+    cal = calibration or RiskCalibrationPolicy()
+    safe_cal_extra = [
+        p for p in cal.extra_sensitive_patterns if p.strip().strip("/").lower() not in GENERIC_SOURCE_ROOTS
+    ]
+    effective_patterns = tuple(dict.fromkeys([*sensitive_patterns, *safe_cal_extra]))
     norm_path = file_path.replace("\\", "/").lower()
     changed_lines_list = extract_changed_code_lines(diff_text)
     changed_count = len(changed_lines_list)
@@ -276,11 +416,14 @@ def classify_file_risk(
     owners, matched_pat = match_codeowners(file_path, codeowners_rules or [])
     l2_reasons: list[str] = []
 
-    # 1. 敏感路径匹配
-    for pat in sensitive_patterns:
+    # 1. 敏感路径匹配（含 Revert 飞轮自动晋升热点目录）
+    for pat in effective_patterns:
         p_low = pat.lower()
         if p_low in norm_path:
-            l2_reasons.append(f"命中敏感路径/模块规则 `{pat}`")
+            if pat in cal.extra_sensitive_patterns and pat not in sensitive_patterns:
+                l2_reasons.append(f"命中 Revert 历史逃逸校准敏感路径 `{pat}`")
+            else:
+                l2_reasons.append(f"命中敏感路径/模块规则 `{pat}`")
             break
 
     # 2. Diff 高危操作信号匹配
@@ -296,8 +439,8 @@ def classify_file_risk(
     if owners and matched_pat and matched_pat != "*":
         if any(kw in owner.lower() for owner in owners for kw in CRITICAL_OWNER_KEYWORDS):
             l2_reasons.append(f"命中高敏团队 CODEOWNERS ({', '.join(owners)})")
-    if changed_count >= 150:
-        l2_reasons.append(f"单文件变更规模较大 ({changed_count} 行有效代码)")
+    if changed_count >= cal.file_l2_line_threshold:
+        l2_reasons.append(f"单文件变更规模较大 ({changed_count} 行有效代码 >= {cal.file_l2_line_threshold})")
 
     if l2_reasons:
         return FileRiskAssessment(
@@ -323,7 +466,7 @@ def classify_file_risk(
             matched_owner_pattern=matched_pat,
         )
 
-    if changed_count <= 8 and not has_non_trivial_logic:
+    if changed_count <= cal.l0_max_lines and not has_non_trivial_logic:
         return FileRiskAssessment(
             path=file_path,
             risk_tier="L0",
@@ -349,8 +492,10 @@ def classify_pr_risk(
     file_diffs: dict[str, str],
     base_max_explore_steps: int = 4,
     sensitive_patterns: tuple[str, ...] = DEFAULT_SENSITIVE_PATH_PATTERNS,
+    calibration: RiskCalibrationPolicy | None = None,
 ) -> PRRiskReport:
     """聚合整次 PR 的风险分级、算力预算、验证模式与建议人工审批人数。"""
+    cal = calibration or RiskCalibrationPolicy()
     codeowners_rules = parse_codeowners(repo_path)
 
     if not reviewable_files:
@@ -378,6 +523,7 @@ def classify_pr_risk(
             diff_text=diff_text,
             codeowners_rules=codeowners_rules,
             sensitive_patterns=sensitive_patterns,
+            calibration=cal,
         )
         assessments.append(fa)
         total_lines += fa.changed_lines
@@ -394,12 +540,17 @@ def classify_pr_risk(
                 if tag not in pr_reasons:
                     pr_reasons.append(tag)
 
-    if max_tier != "L2" and (total_lines >= 300 or len(reviewable_files) >= 8):
+    if max_tier != "L2" and (
+        total_lines >= cal.pr_l2_line_threshold or len(reviewable_files) >= cal.pr_l2_file_count_threshold
+    ):
         max_tier = "L2"
         pr_reasons.insert(
             0,
             f"PR 整体变更面较大（{len(reviewable_files)} 个文件，共 {total_lines} 行有效代码）",
         )
+    for note in cal.calibration_notes:
+        if note not in pr_reasons:
+            pr_reasons.append(note)
 
     if max_tier == "L0":
         return PRRiskReport(
@@ -438,3 +589,58 @@ def classify_pr_risk(
         total_changed_lines=total_lines,
         file_assessments=[fa.to_dict() for fa in assessments],
     )
+
+
+def risk_tier_to_pr_label(risk_tier: str) -> str:
+    """将 L0 / L1 / L2 风险等级映射为标准 GitHub PR Label。"""
+    return RISK_TIER_TO_PR_LABEL.get(str(risk_tier).upper(), "risk:medium")
+
+
+def resolve_pr_governance_actions(
+    risk_tier: str,
+    codeowners: list[str] | None = None,
+    pr_author: str | None = None,
+) -> dict[str, Any]:
+    """
+    Phase 3.1.2：根据 PR 风险等级与命中的 CODEOWNERS 生成 GitHub 标签同步与评审人请求决策。
+    - L0 -> `risk:low`，L1 -> `risk:medium`，L2 -> `risk:high`；
+    - 命中 L2 时自动解析 `@user` 与 `@org/team-slug`（过滤掉 PR 作者本人及邮箱格式，避免 GitHub API 422）。
+    """
+    norm_tier = str(risk_tier or "L1").upper()
+    if norm_tier not in RISK_TIER_TO_PR_LABEL:
+        norm_tier = "L1"
+
+    target_label = RISK_TIER_TO_PR_LABEL[norm_tier]
+    stale_labels = [lbl for lbl in RISK_TIER_TO_PR_LABEL.values() if lbl != target_label]
+    author_low = (pr_author or "").strip().lstrip("@").lower()
+
+    reviewers: list[str] = []
+    team_reviewers: list[str] = []
+    if norm_tier == "L2":
+        for raw_owner in codeowners or []:
+            token = raw_owner.strip()
+            if not token.startswith("@"):
+                continue
+            handle = token[1:]
+            if not handle or "@" in handle:
+                continue
+            if "/" in handle:
+                # @org/team-slug -> team_slug
+                _, team_slug = handle.split("/", 1)
+                if team_slug and team_slug not in team_reviewers:
+                    team_reviewers.append(team_slug)
+            else:
+                if handle.lower() == author_low:
+                    continue
+                if handle not in reviewers:
+                    reviewers.append(handle)
+
+    return {
+        "risk_tier": norm_tier,
+        "target_label": target_label,
+        "label_spec": PR_RISK_LABEL_SPECS[target_label],
+        "stale_labels": stale_labels,
+        "request_codeowners_review": norm_tier == "L2" and bool(reviewers or team_reviewers),
+        "requested_reviewers": reviewers,
+        "requested_team_reviewers": team_reviewers,
+    }

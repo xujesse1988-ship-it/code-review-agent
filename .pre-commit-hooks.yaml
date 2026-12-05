@@ -1,0 +1,15 @@
+- id: ai-code-review-staged
+  name: AI Code Review Agent (Staged Pre-Commit Gate)
+  description: 对 Git 暂存区变更执行 Fresh Context 静态前置 + 异构审查门禁（--base STAGED --fail-on blocking）
+  entry: code-review-agent . --hook-mode pre-commit
+  language: python
+  pass_filenames: false
+  stages: [pre-commit]
+
+- id: ai-code-review-incremental-push
+  name: AI Code Review Agent (Incremental Pre-Push Gate)
+  description: 推送前执行跨 Commit 增量审查与遗留告警自动消警校验
+  entry: code-review-agent . --hook-mode pre-push
+  language: python
+  pass_filenames: false
+  stages: [pre-push]

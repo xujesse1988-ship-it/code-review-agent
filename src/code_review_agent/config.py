@@ -10,6 +10,10 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
+# Phase 3.3.2：自动化修复循环熔断上限（防止 Runaway Loop 无限刷提交/Token）
+MAX_REVIEW_FIX_ROUNDS: int = 3
+VALID_FAIL_ON_POLICIES: tuple[str, ...] = ("blocking", "security", "none")
+
 DEFAULT_SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "auth/",
     "auth_",
@@ -37,6 +41,9 @@ DEFAULT_SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "imu",
     "watchdog",
     "rtos",
+    "review_rules.md",
+    "claude.md",
+    ".code-review/",
 )
 
 
@@ -78,16 +85,33 @@ class Settings:
     sarif_report_path: str | None = None
     sensitive_path_patterns: tuple[str, ...] = DEFAULT_SENSITIVE_PATH_PATTERNS
 
+    # Phase 3 持续增量审查、CI 门禁与 Auto-Fix 轮次熔断配置
+    enable_incremental_review: bool = True
+    fail_on: str = "none"  # "blocking" | "security" | "none"
+    max_review_fix_rounds: int = MAX_REVIEW_FIX_ROUNDS
+    allow_author_self_dismiss_security: bool = False
+    github_token: str | None = None
+    github_repository: str | None = None
+    github_api_base: str = "https://api.github.com"
+
+    # Phase 4 组织记忆、误报负样本抑制、按采纳率自适应路由与按 Revert 率风险校准配置
+    enable_repo_rules: bool = True
+    enable_negative_examples: bool = True
+    enable_adaptive_routing: bool = True
+    enable_revert_calibration: bool = True
+
     # 按角色异构模型路由覆盖（未单独配置时平滑回退主配置）
     hunter_primary: RoleModelSpec = RoleModelSpec()
     hunter_secondary: RoleModelSpec = RoleModelSpec()
     critic_primary: RoleModelSpec = RoleModelSpec()
     critic_secondary: RoleModelSpec = RoleModelSpec()
     tie_breaker: RoleModelSpec = RoleModelSpec()
+    incremental_recheck: RoleModelSpec = RoleModelSpec()
 
     skills_dir: Path = PROJECT_ROOT / "skills"
     kb_dir: Path = PROJECT_ROOT / "knowledge_base"
     traces_dir: Path = PROJECT_ROOT / "traces"
+    feedback_dir: Path = PROJECT_ROOT / "feedback"
 
     @property
     def use_mock(self) -> bool:
@@ -99,6 +123,7 @@ class Settings:
                 self.critic_primary,
                 self.critic_secondary,
                 self.tie_breaker,
+                self.incremental_recheck,
             )
         )
         return not bool(self.openai_api_key or any_role_key)
@@ -131,8 +156,16 @@ def _load_role_spec(prefix: str) -> RoleModelSpec:
     )
 
 
+def _parse_fail_on(val: str | None, default: str = "none") -> str:
+    if not val:
+        return default
+    norm = val.strip().lower()
+    return norm if norm in VALID_FAIL_ON_POLICIES else default
+
+
 def load_settings() -> Settings:
     load_dotenv(PROJECT_ROOT / ".env", override=False)
+    raw_max_fix = int(os.environ.get("MAX_REVIEW_FIX_ROUNDS", str(MAX_REVIEW_FIX_ROUNDS)))
     return Settings(
         openai_api_key=os.environ.get("OPENAI_API_KEY") or None,
         openai_base_url=os.environ.get("OPENAI_BASE_URL") or None,
@@ -157,9 +190,24 @@ def load_settings() -> Settings:
         enable_static_preflight=_parse_bool(os.environ.get("ENABLE_STATIC_PREFLIGHT"), default=True),
         sarif_report_path=os.environ.get("SARIF_REPORT_PATH") or None,
         sensitive_path_patterns=_parse_patterns(os.environ.get("SENSITIVE_PATH_PATTERNS")),
+        enable_incremental_review=_parse_bool(os.environ.get("ENABLE_INCREMENTAL_REVIEW"), default=True),
+        fail_on=_parse_fail_on(os.environ.get("FAIL_ON"), default="none"),
+        max_review_fix_rounds=max(1, raw_max_fix),
+        allow_author_self_dismiss_security=_parse_bool(
+            os.environ.get("ALLOW_AUTHOR_SELF_DISMISS_SECURITY"),
+            default=False,
+        ),
+        github_token=os.environ.get("GITHUB_TOKEN") or None,
+        github_repository=os.environ.get("GITHUB_REPOSITORY") or None,
+        github_api_base=(os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/"),
+        enable_repo_rules=_parse_bool(os.environ.get("ENABLE_REPO_RULES"), default=True),
+        enable_negative_examples=_parse_bool(os.environ.get("ENABLE_NEGATIVE_EXAMPLES"), default=True),
+        enable_adaptive_routing=_parse_bool(os.environ.get("ENABLE_ADAPTIVE_ROUTING"), default=True),
+        enable_revert_calibration=_parse_bool(os.environ.get("ENABLE_REVERT_CALIBRATION"), default=True),
         hunter_primary=_load_role_spec("HUNTER_PRIMARY"),
         hunter_secondary=_load_role_spec("HUNTER_SECONDARY"),
         critic_primary=_load_role_spec("CRITIC_PRIMARY"),
         critic_secondary=_load_role_spec("CRITIC_SECONDARY"),
         tie_breaker=_load_role_spec("TIE_BREAKER"),
+        incremental_recheck=_load_role_spec("INCREMENTAL_RECHECK"),
     )

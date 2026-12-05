@@ -114,10 +114,13 @@ def get_changed_files(
     base_ref: str = "HEAD~1",
     head_ref: str = "HEAD",
 ) -> list[dict[str, str]]:
-    """获取变更文件列表。若 base_ref='WORKTREE'，则对比 HEAD 与当前工作区未提交变更。"""
+    """获取变更文件列表。支持 WORKTREE（工作区对比 HEAD）与 STAGED（暂存区 git diff --cached）。"""
     repo = _resolve_repo(repo_path)
-    if base_ref.upper() == "WORKTREE":
+    upper_base = base_ref.upper()
+    if upper_base == "WORKTREE":
         out = _run_git(repo, ["diff", "--name-status", "HEAD"])
+    elif upper_base == "STAGED":
+        out = _run_git(repo, ["diff", "--cached", "--name-status"])
     else:
         out = _run_git(repo, ["diff", "--name-status", f"{base_ref}..{head_ref}"])
 
@@ -136,6 +139,70 @@ def get_changed_files(
 
 
 @mcp.tool()
+def get_commit_status_changes(
+    repo_path: str,
+    base_ref: str = "HEAD~1",
+    head_ref: str = "HEAD",
+) -> list[dict[str, str]]:
+    """获取包含已删除（D）与重命名（R）原路径的完整文件状态变更，用于增量审查自动消警。"""
+    repo = _resolve_repo(repo_path)
+    upper_base = base_ref.upper()
+    if upper_base == "WORKTREE":
+        out = _run_git(repo, ["diff", "--name-status", "HEAD"])
+    elif upper_base == "STAGED":
+        out = _run_git(repo, ["diff", "--cached", "--name-status"])
+    else:
+        out = _run_git(repo, ["diff", "--name-status", f"{base_ref}..{head_ref}"])
+
+    entries: list[dict[str, str]] = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        status = parts[0].strip()
+        if status.startswith("R") and len(parts) >= 3:
+            entries.append({"status": status, "old_path": parts[1].strip(), "path": parts[2].strip()})
+        else:
+            p = parts[-1].strip()
+            entries.append({"status": status, "old_path": p, "path": p})
+    return entries
+
+
+@mcp.tool()
+def resolve_commit_sha(
+    repo_path: str,
+    ref: str = "HEAD",
+) -> str:
+    """将 Git ref 解析为完整 40 位 Commit SHA（WORKTREE / STAGED 原样返回）。"""
+    upper = ref.strip().upper()
+    if upper in ("WORKTREE", "STAGED"):
+        return upper
+    repo = _resolve_repo(repo_path)
+    return _run_git(repo, ["rev-parse", "--verify", f"{ref}^{{commit}}"]).strip()
+
+
+@mcp.tool()
+def is_ancestor_commit(
+    repo_path: str,
+    ancestor_ref: str,
+    descendant_ref: str = "HEAD",
+) -> bool:
+    """检查 ancestor_ref 是否为 descendant_ref 的合法祖先提交（识别 Force-Push / Rebase）。"""
+    if not ancestor_ref or ancestor_ref.upper() in ("WORKTREE", "STAGED"):
+        return False
+    repo = _resolve_repo(repo_path)
+    proc = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor_ref, descendant_ref],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        timeout=GIT_TIMEOUT_SECONDS,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+@mcp.tool()
 def get_file_diff(
     repo_path: str,
     file_path: str,
@@ -146,8 +213,11 @@ def get_file_diff(
     """获取单个文件的 unified diff（默认上下文 3 行，带截断保护）。"""
     repo = _resolve_repo(repo_path)
     _resolve_safe_file(repo, file_path)
-    if base_ref.upper() == "WORKTREE":
+    upper_base = base_ref.upper()
+    if upper_base == "WORKTREE":
         diff = _run_git(repo, ["diff", "-U3", "HEAD", "--", file_path])
+    elif upper_base == "STAGED":
+        diff = _run_git(repo, ["diff", "--cached", "-U3", "--", file_path])
     else:
         diff = _run_git(repo, ["diff", "-U3", f"{base_ref}..{head_ref}", "--", file_path])
     return _truncate(diff, max_chars) if diff.strip() else "(无文本差异)"

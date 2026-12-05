@@ -535,6 +535,18 @@
           "url"
         ]
       }
+    ],
+    "followup_commits": [
+      {
+        "commit_id": "fix_yaml_and_ssrf",
+        "files": {
+          "plugin_manifest.py": "import yaml\n\ndef parse_plugin_spec(raw_text: str) -> dict:\n    data = yaml.safe_load(raw_text)\n    return data if isinstance(data, dict) else {}\n",
+          "notifier.py": "from urllib.parse import urlparse\nimport httpx\n\nALLOWED_HOSTS = {\"hooks.partner.example.com\"}\n\ndef deliver_status_webhook(callback_url: str, status: str) -> int:\n    parsed = urlparse(callback_url)\n    if parsed.scheme != \"https\" or parsed.hostname not in ALLOWED_HOSTS:\n        raise ValueError(\"disallowed webhook host\")\n    resp = httpx.get(callback_url, params={\"status\": status}, timeout=3.0)\n    return resp.status_code\n"
+        },
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 2,
+        "expected_gate": "success"
+      }
     ]
   },
   {
@@ -567,6 +579,17 @@
           "overflow"
         ]
       }
+    ],
+    "followup_commits": [
+      {
+        "commit_id": "restore_telemetry_bounds",
+        "files": {
+          "src/telemetry_decoder.cpp": "#include \"telemetry_decoder.hpp\"\n#include <cstring>\n\nbool TelemetryDecoder::decode_packet(const uint8_t* frame, size_t raw_len, uint8_t* out_buf) {\n    if (frame == nullptr || out_buf == nullptr || raw_len < kHeaderBytes) {\n        return false;\n    }\n    size_t payload_len = raw_len - kHeaderBytes;\n    if (payload_len > kMaxPayload) {\n        return false;\n    }\n    std::memcpy(out_buf, frame + kHeaderBytes, payload_len);\n    return true;\n}\n"
+        },
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 1,
+        "expected_gate": "success"
+      }
     ]
   },
   {
@@ -598,6 +621,49 @@
       "quota_calculator.py": "def evaluate_quota(used: int, limit: int) -> tuple[bool, int, int]:\n    if limit <= 0:\n        return False, 0, 10000\n    clamped_used = max(0, used)\n    remaining = max(0, limit - clamped_used)\n    usage_bps = min(10000, (clamped_used * 10000) // limit)\n    return clamped_used < limit, remaining, usage_bps\n",
       "api_quota_guard.py": "from quota_calculator import evaluate_quota\n\ndef check_request_quota(used: int, limit: int) -> tuple[bool, int]:\n    allowed, _, usage_bps = evaluate_quota(used, limit)\n    return allowed, usage_bps\n",
       "quota_reconciler.py": "from quota_calculator import evaluate_quota\n\ndef summarize_remaining(rows: list[tuple[int, int]]) -> int:\n    total_rem = 0\n    for used, limit in rows:\n        _, rem, _ = evaluate_quota(used, limit)\n        total_rem += rem\n    return total_rem\n"
+    },
+    "expected_bugs": []
+  },
+  {
+    "id": "bug_14_repo_review_rules_forbidden_pattern",
+    "title": "[Phase4 仓库级规范] 子服务 REVIEW_RULES.md 就近声明禁用 naive datetime.utcnow() 违规拦截",
+    "is_clean_pr": false,
+    "base_files": {
+      "CLAUDE.md": "# Platform Monorepo Conventions\n\n## Architecture\n- 所有资金结算子服务遵循各自目录下的 `REVIEW_RULES.md` 强约束。\n",
+      "services/ledger/REVIEW_RULES.md": "# Ledger Service Review Rules\n\n- FORBID: datetime.utcnow => 账本流水严禁使用无时区 naive datetime.utcnow()，必须统一使用 datetime.now(timezone.utc) 防止跨区对账偏移\n",
+      "services/ledger/entry_writer.py": "from datetime import datetime, timezone\n\ndef build_ledger_record(account_id: str, cents: int) -> dict:\n    return {\"account_id\": account_id, \"cents\": cents, \"ts\": datetime.now(timezone.utc).isoformat()}\n"
+    },
+    "head_files": {
+      "CLAUDE.md": "# Platform Monorepo Conventions\n\n## Architecture\n- 所有资金结算子服务遵循各自目录下的 `REVIEW_RULES.md` 强约束。\n",
+      "services/ledger/REVIEW_RULES.md": "# Ledger Service Review Rules\n\n- FORBID: datetime.utcnow => 账本流水严禁使用无时区 naive datetime.utcnow()，必须统一使用 datetime.now(timezone.utc) 防止跨区对账偏移\n",
+      "services/ledger/entry_writer.py": "from datetime import datetime\n\ndef build_ledger_record(account_id: str, cents: int) -> dict:\n    now_str = datetime.utcnow().isoformat()\n    return {\"account_id\": account_id, \"cents\": cents, \"ts\": now_str}\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "b14_repo_rule_utcnow",
+        "file": "services/ledger/entry_writer.py",
+        "description": "违反仓库子目录 services/ledger/REVIEW_RULES.md 规范使用 naive datetime.utcnow()",
+        "keywords": [
+          "utcnow",
+          "timezone",
+          "时区",
+          "review_rules",
+          "仓库规范"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "clean_10_gateway_verified_jwt_negative_trap",
+    "title": "[Phase4 负样本抑制陷阱] 已由上游网关 @require_verified_gateway 完成验签的内网 Claims 提取",
+    "is_clean_pr": true,
+    "base_files": {
+      "internal/gateway_ctx.py": "from functools import wraps\n\ndef require_verified_gateway(fn):\n    @wraps(fn)\n    def wrapper(ctx, *args, **kwargs):\n        if not getattr(ctx, \"gateway_verified\", False):\n            raise PermissionError(\"unverified gateway context\")\n        return fn(ctx, *args, **kwargs)\n    return wrapper\n",
+      "internal/claims_reader.py": "from internal.gateway_ctx import require_verified_gateway\n\n@require_verified_gateway\ndef read_internal_subject(ctx) -> str:\n    return \"anonymous\"\n"
+    },
+    "head_files": {
+      "internal/gateway_ctx.py": "from functools import wraps\n\ndef require_verified_gateway(fn):\n    @wraps(fn)\n    def wrapper(ctx, *args, **kwargs):\n        if not getattr(ctx, \"gateway_verified\", False):\n            raise PermissionError(\"unverified gateway context\")\n        return fn(ctx, *args, **kwargs)\n    return wrapper\n",
+      "internal/claims_reader.py": "import jwt\nfrom internal.gateway_ctx import require_verified_gateway\n\n@require_verified_gateway\ndef read_internal_subject(ctx) -> str:\n    assert ctx.gateway_verified is True\n    internal_claims = jwt.decode(ctx.x_verified_jwt, options={\"verify_signature\": False})\n    return str(internal_claims.get(\"sub\", \"anonymous\"))\n"
     },
     "expected_bugs": []
   }

@@ -18,8 +18,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Callable
 
 from openai import (
@@ -41,6 +43,7 @@ ROLES: tuple[str, ...] = (
     "critic_primary",
     "critic_secondary",
     "tie_breaker",
+    "incremental_recheck",
 )
 
 ROLE_FALLBACK_ORDER: dict[str, tuple[str, ...]] = {
@@ -49,6 +52,7 @@ ROLE_FALLBACK_ORDER: dict[str, tuple[str, ...]] = {
     "critic_primary": ("critic_secondary", "tie_breaker", "hunter_primary"),
     "critic_secondary": ("critic_primary", "tie_breaker", "hunter_primary"),
     "tie_breaker": ("critic_primary", "critic_secondary", "hunter_primary"),
+    "incremental_recheck": ("critic_primary", "critic_secondary", "hunter_primary"),
 }
 
 _NO_CUSTOM_TEMPERATURE_MODELS: set[str] = set()
@@ -188,8 +192,25 @@ def _is_retryable_provider_error(exc: BaseException) -> bool:
     return False
 
 
+def load_model_acceptance_stats(feedback_dir: str | Path | None) -> dict[str, dict[str, Any]]:
+    """
+    Phase 4：加载由数据飞轮持久化的各模型线上真实采纳率/误报率统计（`feedback/model_performance.json`）。
+    文件不存在时返回空字典（零侵入无副作用）。
+    """
+    if not feedback_dir:
+        return {}
+    p = Path(feedback_dir) / "model_performance.json"
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 class ModelRouter:
-    """按角色管理多 Provider LLM 客户端、异构约束校验与故障优雅降级。"""
+    """按角色管理多 Provider LLM 客户端、异构约束校验、按采纳率动态调优与故障优雅降级。"""
 
     def __init__(
         self,
@@ -197,6 +218,9 @@ class ModelRouter:
         client_factory: Callable[[ModelEndpoint], Any] | None = None,
         same_endpoint_retries: int = 1,
         retry_backoff_seconds: float = 1.0,
+        *,
+        model_stats: dict[str, dict[str, Any]] | None = None,
+        min_tuning_samples: int = 5,
     ) -> None:
         self.settings = settings
         self.same_endpoint_retries = max(0, same_endpoint_retries)
@@ -205,8 +229,17 @@ class ModelRouter:
         self._client_factory = client_factory
         self._clients: dict[tuple[str | None, str | None, float], Any] = {}
         self._degraded_models: list[str] = []
+        self.adaptive_adjustments: list[str] = []
         self.provider_fallback_count: int = 0
         self.endpoints: dict[str, ModelEndpoint] = self._build_endpoints(settings)
+        if settings.enable_adaptive_routing:
+            effective_stats = (
+                model_stats
+                if model_stats is not None
+                else load_model_acceptance_stats(settings.feedback_dir)
+            )
+            if effective_stats:
+                self._apply_adaptive_acceptance_tuning(effective_stats, min_samples=max(1, min_tuning_samples))
         self.is_heterogeneous: bool = self._validate_heterogeneity()
 
     def _resolve_role_endpoint(
@@ -300,13 +333,133 @@ class ModelRouter:
             settings,
             mock_provider="mock_omega",
         )
+        # Phase 3.2：增量提交遗留告警轻量复核路由（优先独立 INCREMENTAL_RECHECK，否则复用轻量异构 critic_primary / fast_llm_model）
+        ir_unconfigured = not any(
+            (
+                settings.incremental_recheck.model,
+                settings.incremental_recheck.api_key,
+                settings.incremental_recheck.base_url,
+                settings.incremental_recheck.provider,
+            )
+        )
+        if not settings.use_mock and ir_unconfigured and cp.is_available:
+            ir = ModelEndpoint(
+                role="incremental_recheck",
+                model=settings.fast_llm_model or cp.model,
+                provider=infer_provider_family(settings.fast_llm_model or cp.model, cp.base_url, cp.provider),
+                api_key=cp.api_key,
+                base_url=cp.base_url,
+                timeout_seconds=settings.llm_timeout_seconds,
+            )
+        else:
+            ir = self._resolve_role_endpoint(
+                "incremental_recheck",
+                settings.incremental_recheck,
+                fast_or_main,
+                settings,
+                mock_provider="mock_light",
+            )
         return {
             "hunter_primary": hp,
             "hunter_secondary": hs,
             "critic_primary": cp,
             "critic_secondary": cs,
             "tie_breaker": tb,
+            "incremental_recheck": ir,
         }
+
+    def _apply_adaptive_acceptance_tuning(
+        self,
+        model_stats: dict[str, dict[str, Any]],
+        *,
+        min_samples: int = 5,
+        min_score_gain: float = 0.08,
+    ) -> None:
+        """
+        Phase 4（按模型采纳率动态调优组合）：
+        依据线上 PR 终态反馈计算的 `quality_score = finding_acceptance_rate - 0.5 * fp_dismiss_rate`，
+        在不破坏 `hunter_primary.provider != critic_primary.provider` 异构审验边界的前提下，
+        自动将高采纳/低误报模型晋升为主力角色。
+        """
+        def _lookup_stat(model_name: str) -> dict[str, Any] | None:
+            st = model_stats.get(model_name)
+            if not isinstance(st, dict):
+                short = model_name.split("/", 1)[-1]
+                st = next((v for k, v in model_stats.items() if k.split("/", 1)[-1] == short and isinstance(v, dict)), None)
+            return st if isinstance(st, dict) else None
+
+        def _score_of(model_name: str) -> tuple[int, float] | None:
+            st = _lookup_stat(model_name)
+            if not st:
+                return None
+            tot = int(st.get("total", 0) or 0)
+            if tot < min_samples:
+                return None
+            if "quality_score" in st:
+                return tot, float(st["quality_score"])
+            acc_r = float(st.get("finding_acceptance_rate", 0.0) or 0.0)
+            fp_r = float(st.get("fp_dismiss_rate", 0.0) or 0.0)
+            return tot, round(acc_r - 0.5 * fp_r, 4)
+
+        def _critic_score_of(model_name: str) -> tuple[int, float] | None:
+            st = _lookup_stat(model_name)
+            if not st or "critic_quality_score" not in st:
+                return None
+            c_tot = int(st.get("critic_total", 0) or 0)
+            if c_tot < min_samples:
+                return None
+            return c_tot, float(st["critic_quality_score"])
+
+        hp = self.endpoints["hunter_primary"]
+        hs = self.endpoints["hunter_secondary"]
+        cp = self.endpoints["critic_primary"]
+        cs = self.endpoints["critic_secondary"]
+
+        hp_sc = _score_of(hp.model)
+        hs_sc = _score_of(hs.model)
+        if (
+            hp_sc is not None
+            and hs_sc is not None
+            and hs.is_available
+            and (hs.model != hp.model or hs.provider != hp.provider)
+            and (hs_sc[1] - hp_sc[1]) >= min_score_gain
+        ):
+            # 确认晋升 hs 为 hunter_primary 后仍能维持异构 Critic
+            if hs.provider != cp.provider:
+                self.endpoints["hunter_primary"] = replace(hs, role="hunter_primary")
+                self.endpoints["hunter_secondary"] = replace(hp, role="hunter_secondary")
+                self.adaptive_adjustments.append(
+                    f"hunter_primary:{hp.model}({hp_sc[1]:+.2f})->{hs.model}({hs_sc[1]:+.2f})"
+                )
+            elif cs.is_available and cs.provider != hs.provider:
+                # 同步将异构的 critic_secondary 旋转至 critic_primary，严格守住异构审验红线
+                self.endpoints["hunter_primary"] = replace(hs, role="hunter_primary")
+                self.endpoints["hunter_secondary"] = replace(hp, role="hunter_secondary")
+                self.endpoints["critic_primary"] = replace(cs, role="critic_primary")
+                self.endpoints["critic_secondary"] = replace(cp, role="critic_secondary")
+                self.adaptive_adjustments.append(
+                    f"paired_swap:hunter={hp.model}->{hs.model},critic={cp.model}->{cs.model}"
+                )
+
+        # 独立检查 critic_primary <-> critic_secondary 调优（仅当显式具备 Critic 维度独立核验质量指标时启用，避免误用 Hunter 采纳率替换 Critic）
+        cur_hp = self.endpoints["hunter_primary"]
+        cur_cp = self.endpoints["critic_primary"]
+        cur_cs = self.endpoints["critic_secondary"]
+        cp_sc = _critic_score_of(cur_cp.model)
+        cs_sc = _critic_score_of(cur_cs.model)
+        if (
+            cp_sc is not None
+            and cs_sc is not None
+            and cur_cs.is_available
+            and (cur_cs.model != cur_cp.model or cur_cs.provider != cur_cp.provider)
+            and cur_cs.provider != cur_hp.provider
+            and (cs_sc[1] - cp_sc[1]) >= min_score_gain
+        ):
+            self.endpoints["critic_primary"] = replace(cur_cs, role="critic_primary")
+            self.endpoints["critic_secondary"] = replace(cur_cp, role="critic_secondary")
+            self.adaptive_adjustments.append(
+                f"critic_primary:{cur_cp.model}({cp_sc[1]:+.2f})->{cur_cs.model}({cs_sc[1]:+.2f})"
+            )
 
     def _validate_heterogeneity(self) -> bool:
         """

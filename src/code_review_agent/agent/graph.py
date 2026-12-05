@@ -1,8 +1,8 @@
 """
-完整 Hybrid LangGraph 审查状态机（Phase 1 + Phase 2：风险路由 + 静态前置 + L2 双猎手 Mode C + 安全专审 + 跨文件契约合成 + 函数级/跨文件语义聚类去重 + 异构审验 Mode A/B + PR Explainer）
+完整 Hybrid LangGraph 审查状态机（Phase 1 + Phase 2 + Phase 3：风险路由 + 静态前置 + L2 双猎手 Mode C + 安全专审 + 跨文件契约合成 + 函数级/跨文件语义聚类去重 + 异构审验 Mode A/B + 增量生命周期消警/豁免/熔断 + PR Explainer）
 
 START
-  -> collect_diff               (git-mcp 获取支持语言的变更文件，含 Python / C/C++ / CI Workflow)
+  -> collect_diff               (支持全量 base..head、增量 last_reviewed_sha..head、WORKTREE 与 STAGED)
   -> triage_and_classify_risk   (前置低价值跳过 + CODEOWNERS 解析 + L0/L1/L2 风险分级与动态算力路由)
   -> static_preflight           (Shift-Left 确定性扫描：Python AST / Ruff / Bandit / Cppcheck / SARIF 分层融合)
   -> Send 并行扇出多视角审查 Pass:
@@ -11,6 +11,7 @@ START
   -> pr_cross_file_synthesizer  (汇总全 PR 变更签名与跨文件调用链，专门捕获跨文件接口/返回值/长度契约破坏)
   -> semantic_cluster_dedup     (AST 函数级 + 跨文件调用边结构分桶 + 跨模型根因语义聚类去重 + 单猎手独报标记)
   -> verifier                   (确定性静态直通 + Mode A 异构审验 / Mode B 双 Critic 投票 + Solo-Hunter 严格异构复核 + Tie-breaker)
+  -> finding_lifecycle          (Finding 稳定指纹 + 跨 Commit 轻量复核自动消警 + /dismiss 豁免校验 + Auto-Fix 3 轮熔断 + 门禁判定)
   -> pr_explainer               (生成改动意图摘要、Blast Radius 影响面与人工审批焦点清单)
   -> END
 """
@@ -30,9 +31,21 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from code_review_agent.agent.explainer import generate_pr_explainer
+from code_review_agent.agent.lifecycle import (
+    compact_finding_for_state,
+    enrich_findings_with_identity,
+    evaluate_autofix_circuit_breaker,
+    evaluate_gate_policy,
+    extract_related_files,
+    findings_match_same_issue,
+    normalize_root_cause,
+    reverify_open_finding,
+)
 from code_review_agent.agent.mcp_bridge import MCPToolHub
 from code_review_agent.agent.risk_classifier import (
+    TIER_RANK as RISK_TIER_RANK,
     PRRiskReport,
+    calibrate_risk_policy_from_feedback,
     classify_pr_risk,
     extract_changed_code_lines,
     is_comment_only_diff,
@@ -42,8 +55,17 @@ from code_review_agent.config import Settings
 from code_review_agent.llm.router import ModelRouter
 from code_review_agent.mcp_servers.git_server import parse_diff_hunk_ranges
 from code_review_agent.observability.tracer import ReviewTracer
-from code_review_agent.rag.knowledge_base import HybridKnowledgeBase
-from code_review_agent.skills.loader import SkillRegistry
+from code_review_agent.rag.knowledge_base import (
+    HybridKnowledgeBase,
+    RetrievedNegativePattern,
+    evaluate_negative_pattern_suppression,
+    format_negative_examples_for_critic,
+)
+from code_review_agent.skills.loader import (
+    RepoReviewRulesBundle,
+    SkillRegistry,
+    discover_pr_repo_rules,
+)
 
 AST_SUPPORTED_EXTENSIONS = {".py", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"}
 SUPPORTED_EXTENSIONS = AST_SUPPORTED_EXTENSIONS | {".yml", ".yaml"}
@@ -153,7 +175,19 @@ class PRReviewState(TypedDict, total=False):
     repo_path: str
     base_ref: str
     head_ref: str
+    pr_base_ref: str
+    effective_base_ref: str
+    head_sha: str
+    review_mode: str  # "full" | "incremental" | "same_sha_recheck" | "full_fallback_force_push"
+    incremental_status_changes: list[dict[str, str]]
+    lifecycle_state_in: dict[str, Any]
+    pr_author: str | None
+    dismiss_directives: list[dict[str, Any]]
+    rejected_dismiss_directives: list[dict[str, Any]]
+    is_auto_fix_round: bool
+    fix_round: int
     changed_files: list[dict[str, str]]
+    all_changed_paths: list[str]
     reviewable_files: list[dict[str, str]]
     skipped_files: list[dict[str, str]]
     file_diffs: Annotated[dict[str, str], _merge_str_dicts]
@@ -172,18 +206,32 @@ class PRReviewState(TypedDict, total=False):
     verified_findings: list[dict[str, Any]]
     folded_findings: list[dict[str, Any]]
     dropped_findings: list[dict[str, Any]]
+    new_findings: list[dict[str, Any]]
+    carried_over_findings: list[dict[str, Any]]
+    auto_resolved_findings: list[dict[str, Any]]
+    dismissed_findings: list[dict[str, Any]]
+    gate_result: dict[str, Any]
+    circuit_breaker: dict[str, Any]
+    lifecycle_state: dict[str, Any]
+    incremental_token_savings_ratio: float
     pr_explainer: dict[str, Any]
     model_agreement_rate: float
     tie_breaker_rate: float
     static_interception_rate: float
     degraded_models: list[str]
     provider_fallback_count: int
+    repo_rules_loaded: list[str]
+    negative_examples_hits: int
+    fp_suppressed_count: int
+    adaptive_routing_adjustments: list[str]
+    business_guardrails: dict[str, float]
     review_errors: Annotated[list[dict[str, Any]], operator.add]
 
 
 class FileReviewTask(TypedDict, total=False):
     repo_path: str
     base_ref: str
+    pr_base_ref: str
     head_ref: str
     file_path: str
     diff_text: str
@@ -193,6 +241,68 @@ class FileReviewTask(TypedDict, total=False):
     max_explore_steps: int
     static_clues: list[dict[str, Any]]
     static_direct: list[dict[str, Any]]
+
+
+def _resolve_trusted_rules_ref(pr_base_ref: str | None) -> str | None:
+    """PR/Commit 审查使用受信任基准引用加载规范与负样本；本地 WORKTREE/STAGED 模式返回 None 读取工作区。"""
+    ref = str(pr_base_ref or "").strip()
+    if not ref or ref.upper() in ("WORKTREE", "STAGED"):
+        return None
+    return ref
+
+
+_NUMBERED_HUNK_LINE_RE = re.compile(r"^\s*(\d+):\s?(.*)$")
+_DIFF_HUNK_HEADER_RE = re.compile(r"^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,(\d+))?\s+@@")
+
+
+def _extract_local_exempt_snippet(
+    cand_line: int,
+    hunk_context: str,
+    diff_text: str,
+    *,
+    radius: int = 8,
+) -> str:
+    """提取告警行邻域（±radius 行）局部代码片段，杜绝文件其他 Hunk 的 EXEMPT 标记跨函数误压高危漏洞。"""
+    if hunk_context:
+        local_numbered: list[str] = []
+        for raw_ln in hunk_context.splitlines():
+            m_num = _NUMBERED_HUNK_LINE_RE.match(raw_ln)
+            if m_num:
+                ln_no = int(m_num.group(1))
+                if (cand_line - radius) <= ln_no <= (cand_line + radius):
+                    local_numbered.append(m_num.group(2))
+        if local_numbered:
+            return "\n".join(local_numbered)
+
+    if not diff_text:
+        return ""
+
+    saw_hunk_header = False
+    in_matching_hunk = False
+    cur_new_ln = 1
+    fallback_lines: list[str] = []
+    for raw_ln in diff_text.splitlines():
+        m_hunk = _DIFF_HUNK_HEADER_RE.match(raw_ln)
+        if m_hunk:
+            saw_hunk_header = True
+            h_start = int(m_hunk.group(1))
+            h_cnt = int(m_hunk.group(2)) if m_hunk.group(2) is not None else 1
+            h_end = h_start + max(0, h_cnt - 1)
+            in_matching_hunk = not (h_end + radius < cand_line or h_start - radius > cand_line)
+            cur_new_ln = h_start
+            continue
+        if raw_ln.startswith(("+++", "---", "\\")):
+            continue
+        if saw_hunk_header and not in_matching_hunk:
+            continue
+        if raw_ln.startswith("-"):
+            continue
+        code_ln = raw_ln[1:] if raw_ln.startswith(("+", " ")) else raw_ln
+        if (cand_line - radius) <= cur_new_ln <= (cand_line + radius):
+            fallback_lines.append(code_ln)
+        cur_new_ln += 1
+
+    return "\n".join(fallback_lines)
 
 
 def _ranges_overlap(a: tuple[int, int], b: tuple[int, int], pad: int = 2) -> bool:
@@ -289,6 +399,8 @@ def build_review_graph(
     model_router = router or ModelRouter(settings)
     if tracer is not None:
         tracer.set_degraded_models(model_router.degraded_models)
+        if model_router.adaptive_adjustments:
+            tracer.record_phase4_memory(adaptive_adjustments=model_router.adaptive_adjustments)
 
     registry = skill_registry or SkillRegistry(settings.skills_dir)
     kb = knowledge_base or HybridKnowledgeBase(settings.kb_dir)
@@ -301,32 +413,135 @@ def build_review_graph(
 
     async def collect_diff_node(state: PRReviewState) -> dict[str, Any]:
         t0 = time.perf_counter()
-        changed = await hub.call_tool(
-            "git",
-            "get_changed_files",
-            {
-                "repo_path": state["repo_path"],
-                "base_ref": state["base_ref"],
-                "head_ref": state["head_ref"],
-            },
+        repo_path = state["repo_path"]
+        raw_base_ref = state["base_ref"]
+        head_ref = state["head_ref"]
+        prev_state = state.get("lifecycle_state_in") or None
+        pr_base_ref = str(
+            state.get("pr_base_ref")
+            or (prev_state or {}).get("pr_base_ref")
+            or raw_base_ref
         )
-        supported = [
-            f for f in (changed or []) if _is_supported_review_path(f["path"])
-        ]
-        _log(
-            f"[Node: collect_diff] 发现 {len(supported)} 个支持审查的变更文件: "
-            f"{[f['path'] for f in supported]}"
-        )
+
+        try:
+            head_sha = str(
+                await hub.call_tool(
+                    "git",
+                    "resolve_commit_sha",
+                    {"repo_path": repo_path, "ref": head_ref},
+                )
+            )
+        except Exception:
+            head_sha = head_ref
+
+        review_mode = "full"
+        effective_base_ref = raw_base_ref
+        status_changes: list[dict[str, str]] = []
+
+        prev_sha = str((prev_state or {}).get("last_reviewed_sha") or "").strip()
+        if (
+            prev_state
+            and prev_sha
+            and settings.enable_incremental_review
+            and raw_base_ref.upper() not in ("WORKTREE", "STAGED")
+        ):
+            if prev_sha == head_sha:
+                review_mode = "same_sha_recheck"
+                effective_base_ref = prev_sha
+            else:
+                try:
+                    is_anc = bool(
+                        await hub.call_tool(
+                            "git",
+                            "is_ancestor_commit",
+                            {
+                                "repo_path": repo_path,
+                                "ancestor_ref": prev_sha,
+                                "descendant_ref": head_ref,
+                            },
+                        )
+                    )
+                except Exception:
+                    is_anc = False
+
+                if is_anc:
+                    review_mode = "incremental"
+                    effective_base_ref = prev_sha
+                else:
+                    review_mode = "full_fallback_force_push"
+                    effective_base_ref = pr_base_ref
+
+        if review_mode == "same_sha_recheck":
+            all_changed_paths: list[str] = []
+            supported: list[dict[str, str]] = []
+            _log(
+                f"[Node: collect_diff] 检测到同 Commit 状态复核 (sha={head_sha[:8]})，"
+                "跳过重复代码扫描，仅执行 /dismiss 与门禁生命周期更新"
+            )
+        else:
+            changed = await hub.call_tool(
+                "git",
+                "get_changed_files",
+                {
+                    "repo_path": repo_path,
+                    "base_ref": effective_base_ref,
+                    "head_ref": head_ref,
+                },
+            )
+            all_changed_paths = [str(f["path"]) for f in (changed or []) if f.get("path")]
+            if review_mode == "incremental":
+                try:
+                    status_changes = (
+                        await hub.call_tool(
+                            "git",
+                            "get_commit_status_changes",
+                            {
+                                "repo_path": repo_path,
+                                "base_ref": effective_base_ref,
+                                "head_ref": head_ref,
+                            },
+                        )
+                        or []
+                    )
+                except Exception:
+                    status_changes = list(changed or [])
+            supported = [
+                f for f in (changed or []) if _is_supported_review_path(f["path"])
+            ]
+            _log(
+                f"[Node: collect_diff] 模式={review_mode} ({effective_base_ref[:10]}..{head_sha[:10]}) | "
+                f"发现 {len(supported)} 个支持审查的变更文件: {[f['path'] for f in supported]}"
+            )
+
         if tracer:
-            tracer.record_span("collect_diff", "node", t0, {"changed_count": len(supported)})
-        return {"changed_files": supported}
+            tracer.record_span(
+                "collect_diff",
+                "node",
+                t0,
+                {
+                    "review_mode": review_mode,
+                    "effective_base_ref": effective_base_ref,
+                    "head_sha": head_sha,
+                    "changed_count": len(supported),
+                },
+            )
+        return {
+            "changed_files": supported,
+            "all_changed_paths": all_changed_paths,
+            "pr_base_ref": pr_base_ref,
+            "effective_base_ref": effective_base_ref,
+            "head_sha": head_sha,
+            "review_mode": review_mode,
+            "incremental_status_changes": status_changes,
+        }
 
     async def triage_and_classify_risk_node(state: PRReviewState) -> dict[str, Any]:
-        """前置 Triage 门控 + L0/L1/L2 风险分级与 CODEOWNERS 路由。"""
+        """前置 Triage 门控 + L0/L1/L2 风险分级与 CODEOWNERS 路由（增量模式下保持 PR 级风险不退化）。"""
         t0 = time.perf_counter()
         reviewable: list[dict[str, str]] = []
         skipped: list[dict[str, str]] = []
         diffs_map: dict[str, str] = {}
+        eff_base = state.get("effective_base_ref") or state["base_ref"]
 
         for item in state.get("changed_files", []):
             path = item["path"]
@@ -337,7 +552,7 @@ def build_review_graph(
                     {
                         "repo_path": state["repo_path"],
                         "file_path": path,
-                        "base_ref": state["base_ref"],
+                        "base_ref": eff_base,
                         "head_ref": state["head_ref"],
                         "max_chars": settings.max_diff_chars_per_file,
                     },
@@ -368,43 +583,106 @@ def build_review_graph(
             diffs_map[path] = diff_text
             reviewable.append(item)
 
+        trusted_rules_ref = _resolve_trusted_rules_ref(state.get("pr_base_ref") or state.get("base_ref"))
+        pr_repo_rules = (
+            discover_pr_repo_rules(
+                state["repo_path"],
+                [r["path"] for r in reviewable],
+                git_ref=trusted_rules_ref,
+            )
+            if settings.enable_repo_rules
+            else RepoReviewRulesBundle()
+        )
+        effective_sensitive = tuple(
+            dict.fromkeys([*settings.sensitive_path_patterns, *pr_repo_rules.sensitive_paths])
+        )
+        risk_calibration = (
+            calibrate_risk_policy_from_feedback(settings.feedback_dir)
+            if settings.enable_revert_calibration
+            else None
+        )
+
         risk: PRRiskReport = classify_pr_risk(
             repo_path=state["repo_path"],
             reviewable_files=reviewable,
             file_diffs=diffs_map,
             base_max_explore_steps=settings.max_explore_steps,
-            sensitive_patterns=settings.sensitive_path_patterns,
+            sensitive_patterns=effective_sensitive,
+            calibration=risk_calibration,
         )
         risk_dict = risk.to_dict()
 
+        # 若 PR 修改了审查规范或负样本抑制库（如 REVIEW_RULES.md / CLAUDE.md / .code-review/），即便非代码文件也强制升为 L2 高危审批
+        gov_patterns = tuple(
+            p.lower()
+            for p in effective_sensitive
+            if p.lower() in ("review_rules.md", "claude.md", ".code-review/")
+        )
+        touched_gov_files = [
+            p
+            for p in (state.get("all_changed_paths") or [])
+            if any(gp in p.replace("\\", "/").lower() for gp in gov_patterns)
+        ]
+        if touched_gov_files and risk_dict.get("risk_tier") != "L2":
+            risk_dict["risk_tier"] = "L2"
+            risk_dict["recommended_human_approvals"] = max(int(risk_dict.get("recommended_human_approvals", 0)), 2)
+            risk_dict["verification_mode"] = "mode_b_all"
+            risk_dict["max_explore_steps"] = max(
+                int(risk_dict.get("max_explore_steps", 0)),
+                min(8, settings.max_explore_steps + 2),
+            )
+            gov_reason = f"PR 修改了受保护的审查规范/负样本配置 ({', '.join(touched_gov_files[:3])})"
+            risk_dict["reasons"] = [*list(risk_dict.get("reasons") or []), gov_reason]
+
+        # 增量模式下：本轮算力路由按增量文件实际风险 (risk_dict)，但整次 PR 治理标签/审批人数继承历史最高风险等级
+        prev_state = state.get("lifecycle_state_in") or {}
+        review_mode = state.get("review_mode", "full")
+        pr_risk_tier = str(risk_dict["risk_tier"])
+        pr_approvals = int(risk_dict["recommended_human_approvals"])
+        pr_codeowners = list(risk.codeowners)
+        if review_mode in ("incremental", "same_sha_recheck") and prev_state.get("pr_risk_tier"):
+            prev_tier = str(prev_state["pr_risk_tier"])
+            if RISK_TIER_RANK.get(prev_tier, 0) > RISK_TIER_RANK.get(pr_risk_tier, 0):
+                pr_risk_tier = prev_tier
+                pr_approvals = max(pr_approvals, {"L0": 0, "L1": 1, "L2": 2}.get(prev_tier, 1))
+            for prev_owner in prev_state.get("pr_codeowners") or []:
+                if prev_owner not in pr_codeowners:
+                    pr_codeowners.append(prev_owner)
+
         _log(
             f"[Node: triage_and_classify_risk] 审查 {len(reviewable)} 个，跳过 {len(skipped)} 个 | "
-            f"Risk={risk.risk_tier} (approvals={risk.recommended_human_approvals}, "
+            f"PR_Risk={pr_risk_tier} (pass_risk={risk.risk_tier}, approvals={pr_approvals}, "
             f"mode={risk.verification_mode}, steps={risk.max_explore_steps})"
-            + (f" | CODEOWNERS={risk.codeowners}" if risk.codeowners else "")
+            + (f" | CODEOWNERS={pr_codeowners}" if pr_codeowners else "")
         )
         if tracer:
+            if pr_repo_rules.loaded_files:
+                tracer.record_phase4_memory(repo_rules=pr_repo_rules.loaded_files)
             tracer.record_span(
                 "triage_and_classify_risk",
                 "node",
                 t0,
                 {
+                    "review_mode": review_mode,
                     "reviewable": len(reviewable),
                     "skipped": len(skipped),
-                    "risk_tier": risk.risk_tier,
-                    "recommended_human_approvals": risk.recommended_human_approvals,
+                    "pr_risk_tier": pr_risk_tier,
+                    "pass_risk_tier": risk.risk_tier,
+                    "recommended_human_approvals": pr_approvals,
                     "verification_mode": risk.verification_mode,
-                    "codeowners": risk.codeowners,
+                    "codeowners": pr_codeowners,
+                    "repo_rules": list(pr_repo_rules.loaded_files),
                 },
             )
         return {
             "reviewable_files": reviewable,
             "skipped_files": skipped,
             "file_diffs": diffs_map,
-            "risk_tier": risk.risk_tier,
-            "recommended_human_approvals": risk.recommended_human_approvals,
-            "codeowners": risk.codeowners,
+            "risk_tier": pr_risk_tier,
+            "recommended_human_approvals": pr_approvals,
+            "codeowners": pr_codeowners,
             "risk_report": risk_dict,
+            "repo_rules_loaded": list(pr_repo_rules.loaded_files),
         }
 
     async def static_preflight_node(state: PRReviewState) -> dict[str, Any]:
@@ -537,7 +815,8 @@ def build_review_graph(
 
             task_payload: FileReviewTask = {
                 "repo_path": state["repo_path"],
-                "base_ref": state["base_ref"],
+                "base_ref": state.get("effective_base_ref") or state["base_ref"],
+                "pr_base_ref": state.get("pr_base_ref") or state["base_ref"],
                 "head_ref": state["head_ref"],
                 "file_path": fp,
                 "diff_text": diff_text,
@@ -637,12 +916,21 @@ def build_review_graph(
 
         matched_skills = registry.match_and_load(file_path, diff_text, file_content, top_k=2)
         retrieved_kb = kb.search(f"{file_path}\n{diff_text}", top_k=2)
+        trusted_rules_ref = _resolve_trusted_rules_ref(task.get("pr_base_ref") or task.get("base_ref"))
+        repo_rules = (
+            registry.load_repo_rules(repo_path, file_path, git_ref=trusted_rules_ref)
+            if settings.enable_repo_rules
+            else RepoReviewRulesBundle()
+        )
+        if tracer and repo_rules.loaded_files:
+            tracer.record_phase4_memory(repo_rules=repo_rules.loaded_files)
 
         mode_tag = "dual_hunter(hp+hs)" if dual_hunter else hunter_role
         _log(
             f"  [Node: review_file] {file_path} | role={mode_tag} steps={max_steps} | "
             f"AST={len(symbols)}(touched={len(touched_symbols)}) | "
             f"Skills={[s.meta.name for s in matched_skills]}"
+            + (f" | RepoRules={list(repo_rules.loaded_files)}" if repo_rules.loaded_files else "")
         )
 
         explored_snippets: list[dict[str, Any]] = []
@@ -661,6 +949,7 @@ def build_review_graph(
                     retrieved_kb=retrieved_kb,
                     hunter_role=role_name,
                     static_direct=static_direct,
+                    repo_rules=repo_rules,
                 )
                 if tracer:
                     tracer.record_span(
@@ -693,6 +982,7 @@ def build_review_graph(
                 enable_structured_scope=settings.enable_cross_model,
                 static_clues=static_clues,
                 static_direct=static_direct,
+                repo_rules_context=repo_rules.prompt_context,
                 tracer=tracer,
                 log_fn=_log,
             )
@@ -852,6 +1142,12 @@ def build_review_graph(
             for s in registry.match_and_load(file_path, diff_text, file_content, top_k=3)
             if s.meta.name in ("security_and_validation", "cpp_embedded_safety")
         ]
+        trusted_rules_ref = _resolve_trusted_rules_ref(task.get("pr_base_ref") or task.get("base_ref"))
+        sec_repo_rules = (
+            registry.load_repo_rules(repo_path, file_path, git_ref=trusted_rules_ref)
+            if settings.enable_repo_rules
+            else RepoReviewRulesBundle()
+        )
         sec_role = "hunter_secondary" if model_router.has_distinct_dual_hunters() else "hunter_primary"
         sec_ep = model_router.get_endpoint(sec_role)
 
@@ -889,6 +1185,7 @@ def build_review_graph(
                         sec_skills=sec_skills,
                         static_clues=static_clues,
                         static_direct=static_direct,
+                        repo_rules_context=sec_repo_rules.prompt_context,
                         tracer=tracer,
                         log_fn=_log,
                     )
@@ -984,6 +1281,16 @@ def build_review_graph(
                         completion_tokens=110,
                     )
             else:
+                trusted_rules_ref = _resolve_trusted_rules_ref(state.get("pr_base_ref") or state.get("base_ref"))
+                synth_repo_rules_ctx = ""
+                if settings.enable_repo_rules:
+                    synth_rb = discover_pr_repo_rules(
+                        state["repo_path"],
+                        [f["path"] for f in reviewable],
+                        git_ref=trusted_rules_ref,
+                        max_total_chars=2400,
+                    )
+                    synth_repo_rules_ctx = synth_rb.prompt_context
                 try:
                     raw_cross, synth_actual_model, synth_actual_provider = await _llm_cross_file_synthesize(
                         router=model_router,
@@ -992,6 +1299,7 @@ def build_review_graph(
                         file_evidence=evidence_map,
                         tracer=tracer,
                         log_fn=_log,
+                        repo_rules_context=synth_repo_rules_ctx,
                     )
                 except Exception as exc:  # noqa: BLE001
                     synth_err = {"stage": "pr_cross_file_synthesizer", "error": f"{type(exc).__name__}: {exc}"[:300]}
@@ -1114,6 +1422,47 @@ def build_review_graph(
             else "mode_a_plus_high_b"
         )
 
+        # Phase 4.1：先校验目标仓库 REVIEW_RULES.md / CLAUDE.md 中显式声明的 EXEMPT 豁免规则
+        fp_suppressed_cnt = 0
+        neg_matches: list[RetrievedNegativePattern] = []
+        trusted_rules_ref = _resolve_trusted_rules_ref(state.get("pr_base_ref") or state.get("base_ref"))
+        if settings.enable_repo_rules and l1_candidates:
+            filtered_l1: list[dict[str, Any]] = []
+            diffs_for_exempt = state.get("file_diffs") or {}
+            ev_for_exempt = state.get("file_evidence") or {}
+            for cand in l1_candidates:
+                if bool(cand.get("blocking_security")) or bool(cand.get("deterministic")):
+                    filtered_l1.append(cand)
+                    continue
+                cand_fp = str(cand.get("file") or "")
+                try:
+                    cand_line = max(1, int(cand.get("line", 1) or 1))
+                except (TypeError, ValueError):
+                    cand_line = 1
+                f_rules = registry.load_repo_rules(state["repo_path"], cand_fp, git_ref=trusted_rules_ref)
+                local_snippet = _extract_local_exempt_snippet(
+                    cand_line,
+                    str((ev_for_exempt.get(cand_fp) or {}).get("hunk_context") or ""),
+                    diffs_for_exempt.get(cand_fp, ""),
+                    radius=8,
+                )
+                cand_blob = f"{cand.get('message', '')}\n{cand.get('evidence', '')}\n{local_snippet}".lower()
+                matched_ex = next(
+                    (
+                        ex
+                        for ex in f_rules.exempt_patterns
+                        if ex["pattern"].lower() in cand_blob
+                        and (not ex.get("category") or ex["category"] == str(cand.get("category") or "").lower())
+                    ),
+                    None,
+                )
+                if matched_ex is not None:
+                    fp_suppressed_cnt += 1
+                    dropped.append({**cand, "drop_reason": f"仓库规范豁免: {matched_ex['reason']}"})
+                else:
+                    filtered_l1.append(cand)
+            l1_candidates = filtered_l1
+
         # Phase 2.3.2：确定性静态工具高置信度命中的规则缺陷（如语法错误、未定义名、unsafe yaml/pickle/mktemp、SARIF error）
         # 已由 AST/扫描器 100% 证实，直接进入有效告警列表，免除重复消耗 LLM Critic Token！
         deterministic_kept: list[dict[str, Any]] = []
@@ -1129,7 +1478,9 @@ def build_review_graph(
                     }
                 )
             else:
-                llm_candidates.append(item)
+                llm_candidates.append(
+                    {**item, "normalized_root_cause": item.get("normalized_root_cause") or normalize_root_cause(item)}
+                )
 
         if not settings.enable_critic or not llm_candidates:
             verified = deterministic_kept + llm_candidates
@@ -1174,6 +1525,23 @@ def build_review_graph(
                     active_candidates.append(item)
 
             if active_candidates:
+                if settings.enable_negative_examples:
+                    neg_matches = kb.match_negative_examples_for_candidates(
+                        active_candidates,
+                        file_diffs=state.get("file_diffs") or {},
+                        repo_path=state["repo_path"],
+                        trusted_git_ref=trusted_rules_ref,
+                    )
+                critic_repo_rules_ctx = ""
+                if settings.enable_repo_rules:
+                    pr_rb = discover_pr_repo_rules(
+                        state["repo_path"],
+                        [str(c.get("file") or "") for c in active_candidates if c.get("file")],
+                        git_ref=trusted_rules_ref,
+                        max_total_chars=2400,
+                    )
+                    critic_repo_rules_ctx = pr_rb.prompt_context
+
                 try:
                     v_kept, v_folded, v_dropped = await _run_cross_model_verification(
                         router=model_router,
@@ -1186,12 +1554,17 @@ def build_review_graph(
                         file_evidence=state.get("file_evidence") or {},
                         max_verify_steps=settings.max_verify_steps,
                         semaphore=llm_semaphore,
+                        negative_examples=neg_matches,
+                        repo_rules_context=critic_repo_rules_ctx,
                         tracer=tracer,
                         log_fn=_log,
                     )
                     verified = deterministic_kept + v_kept
                     folded.extend(v_folded)
                     dropped.extend(v_dropped)
+                    fp_suppressed_cnt += sum(
+                        1 for d in v_dropped if "负样本抑制" in str(d.get("drop_reason", "")) or "fp_" in str(d.get("drop_reason", "")).lower()
+                    )
                 except Exception as exc:  # noqa: BLE001 — Critic 全部失败时 fail-closed，而不是放行或崩溃
                     verified = list(deterministic_kept)
                     folded.extend(_manual_check_items(active_candidates, exc))
@@ -1205,6 +1578,7 @@ def build_review_graph(
         dual_files_cnt = len(set(state.get("l2_dual_hunter_files") or []))
         if tracer is not None:
             tracer.set_degraded_models(model_router.degraded_models)
+            tracer.record_phase4_memory(negative_hits=len(neg_matches), fp_suppressed=fp_suppressed_cnt)
             tracer.record_phase2_outcome(
                 verified_findings=verified,
                 dual_hunter_files=dual_files_cnt,
@@ -1213,7 +1587,8 @@ def build_review_graph(
 
         _log(
             f"[Node: verifier] 原始 {len(state.get('raw_findings', []))} 条 -> 聚类后 {len(l1_candidates)} 条 -> "
-            f"最终有效 {len(verified)} 条 (确定性静态={len(deterministic_kept)}) | 折叠 {len(folded)} 条 | 拦截/合并 {len(dropped)} 条"
+            f"最终有效 {len(verified)} 条 (确定性静态={len(deterministic_kept)}, 负样本召回={len(neg_matches)}, 抑制={fp_suppressed_cnt}) "
+            f"| 折叠 {len(folded)} 条 | 拦截/合并 {len(dropped)} 条"
         )
         if tracer:
             tracer.record_span(
@@ -1227,6 +1602,8 @@ def build_review_graph(
                     "final_kept": len(verified),
                     "folded": len(folded),
                     "dropped": len(dropped),
+                    "negative_examples_hits": len(neg_matches),
+                    "fp_suppressed": fp_suppressed_cnt,
                     "verification_mode": verification_mode,
                     "model_agreement_rate": tracer.model_agreement_rate,
                     "static_interception_rate": tracer.static_interception_rate,
@@ -1236,12 +1613,478 @@ def build_review_graph(
             "verified_findings": verified,
             "folded_findings": folded,
             "dropped_findings": dropped,
+            "negative_examples_hits": len(neg_matches),
+            "fp_suppressed_count": fp_suppressed_cnt,
             "model_agreement_rate": tracer.model_agreement_rate if tracer else 1.0,
             "tie_breaker_rate": tracer.tie_breaker_rate if tracer else 0.0,
             "static_interception_rate": tracer.static_interception_rate if tracer else 0.0,
             "degraded_models": model_router.degraded_models,
             "provider_fallback_count": model_router.provider_fallback_count,
             "review_errors": verifier_errors,
+        }
+
+    async def finding_lifecycle_node(state: PRReviewState) -> dict[str, Any]:
+        """
+        Phase 3.2 & 3.3：Finding 稳定指纹注入、跨 Commit 自动消警（Auto-Resolve）、
+        开发者 `/dismiss` 误报豁免校验、阻断门禁计算与 `MAX_REVIEW_FIX_ROUNDS = 3` 熔断护栏。
+        """
+        t0 = time.perf_counter()
+        repo_path = state["repo_path"]
+        review_mode = str(state.get("review_mode") or "full")
+        head_sha = str(state.get("head_sha") or state.get("head_ref") or "HEAD")
+        pr_base_ref = str(state.get("pr_base_ref") or state.get("base_ref") or "HEAD~1")
+        prev_state = state.get("lifecycle_state_in") or {}
+        evidence_map = state.get("file_evidence") or {}
+        diffs_map = state.get("file_diffs") or {}
+
+        # 1. 为本轮产出的 Verified 与 Folded 告警注入稳定指纹 finding_id + 所属 AST 符号
+        current_verified = enrich_findings_with_identity(
+            list(state.get("verified_findings") or []),
+            file_evidence=evidence_map,
+        )
+        current_folded = enrich_findings_with_identity(
+            list(state.get("folded_findings") or []),
+            file_evidence=evidence_map,
+        )
+
+        # 2. 汇总历史已豁免项 + 本轮新增 `/dismiss` 指令
+        dismissed_by_id: dict[str, dict[str, Any]] = {}
+        for old_d in prev_state.get("dismissed_findings") or []:
+            if isinstance(old_d, dict) and old_d.get("finding_id"):
+                dismissed_by_id[str(old_d["finding_id"]).lower()] = {**old_d, "newly_dismissed": False}
+
+        incoming_directives: dict[str, dict[str, Any]] = {}
+        for d_cmd in state.get("dismiss_directives") or []:
+            if isinstance(d_cmd, dict) and d_cmd.get("finding_id"):
+                incoming_directives[str(d_cmd["finding_id"]).lower()] = d_cmd
+
+        rejected_dismiss: list[dict[str, Any]] = list(state.get("rejected_dismiss_directives") or [])
+        pr_author = str(state.get("pr_author") or "").strip().lstrip("@")
+
+        def _can_apply_dismiss(item: dict[str, Any], cmd: dict[str, Any]) -> tuple[bool, str]:
+            is_blocking_sec = bool(item.get("blocking_security")) or (
+                item.get("category") == "security" and item.get("tier") == "blocking"
+            )
+            actor = str(cmd.get("dismissed_by") or "").strip().lstrip("@")
+            if (
+                is_blocking_sec
+                and pr_author
+                and actor
+                and actor.lower() == pr_author.lower()
+                and not settings.allow_author_self_dismiss_security
+            ):
+                return (
+                    False,
+                    f"阻断级安全漏洞禁止 PR 作者本人 (@{pr_author}) 自行 `/dismiss`，需由其他 Maintainer 或安全评审人复核豁免",
+                )
+            return True, ""
+
+        prev_open_raw = [
+            it
+            for it in enrich_findings_with_identity(list(prev_state.get("open_findings") or []), file_evidence={})
+            if isinstance(it, dict)
+        ]
+        prev_resolved_history = list(prev_state.get("resolved_findings") or [])
+
+        # 建立本轮增量文件状态映射（含删除 D 与重命名 R）
+        deleted_paths: set[str] = set()
+        rename_map: dict[str, str] = {}
+        touched_paths: set[str] = {f["path"] for f in (state.get("changed_files") or [])}
+        for st in state.get("incremental_status_changes") or []:
+            st_code = str(st.get("status") or "")
+            old_p = str(st.get("old_path") or st.get("path") or "")
+            new_p = str(st.get("path") or "")
+            if st_code.startswith("D"):
+                deleted_paths.add(old_p)
+            elif st_code.startswith("R") and old_p and new_p:
+                rename_map[old_p] = new_p
+                touched_paths.add(old_p)
+                touched_paths.add(new_p)
+            elif new_p:
+                touched_paths.add(new_p)
+
+        carried_open: list[dict[str, Any]] = []
+        newly_resolved: list[dict[str, Any]] = []
+        recheck_count = 0
+        matched_current_indices: set[int] = set()
+
+        # 3. 逐条核对上一轮遗留的 open_findings
+        for old_item in prev_open_raw:
+            fid = str(old_item["finding_id"]).lower()
+            rejection_note = ""
+            # 3a. 命中开发者 `/dismiss` 指令 -> 校验权限与防自审护栏后记入豁免库
+            if fid in incoming_directives:
+                cmd = incoming_directives[fid]
+                allowed, reject_msg = _can_apply_dismiss(old_item, cmd)
+                if allowed:
+                    dismissed_by_id[fid] = {
+                        **old_item,
+                        "status": "dismissed",
+                        "dismiss_reason": cmd.get("reason") or cmd.get("dismiss_reason") or "人工确认误报豁免",
+                        "dismissed_by": cmd.get("dismissed_by", "developer"),
+                        "dismissed_at": cmd.get("dismissed_at", ""),
+                        "dismiss_comment_id": cmd.get("comment_id"),
+                        "newly_dismissed": True,
+                    }
+                    continue
+                rejection_note = reject_msg
+                rejected_dismiss.append({**cmd, "finding_id": fid, "rejection_reason": reject_msg})
+            elif fid in dismissed_by_id:
+                old_cmd = dismissed_by_id[fid]
+                dismissed_by_id[fid] = {
+                    **old_item,
+                    **old_cmd,
+                    "status": "dismissed",
+                    "newly_dismissed": False,
+                }
+                continue
+
+            old_fp = str(old_item.get("file") or "")
+            mapped_fp = rename_map.get(old_fp, old_fp)
+            raw_related = [
+                str(rp)
+                for rp in (old_item.get("related_files") or extract_related_files(old_item, file_evidence=evidence_map))
+                if str(rp)
+            ]
+            mapped_related = [rename_map.get(rp, rp) for rp in raw_related]
+            working_old = {
+                **old_item,
+                "file": mapped_fp,
+                **({"related_files": mapped_related} if mapped_related else {}),
+                **({"recheck_note": rejection_note} if rejection_note else {}),
+            }
+
+            # 3b. 同 SHA 仅更新评论/门禁：零 Token 直接保留未豁免项
+            if review_mode == "same_sha_recheck":
+                carried_open.append({**working_old, "status": "open", "carried_over": True, "is_new_finding": False})
+                continue
+
+            # 3c. 是否已被本轮扫描再次检出（继承 thread_id/comment_id，避免重复刷行内评论）
+            matched_idx = next(
+                (
+                    idx
+                    for idx, cur in enumerate(current_verified)
+                    if idx not in matched_current_indices and findings_match_same_issue(working_old, cur)
+                ),
+                None,
+            )
+            if matched_idx is not None:
+                matched_current_indices.add(matched_idx)
+                cur_hit = current_verified[matched_idx]
+                merged_open = {
+                    **cur_hit,
+                    "finding_id": working_old["finding_id"],
+                    "first_seen_sha": working_old.get("first_seen_sha") or prev_state.get("last_reviewed_sha") or head_sha,
+                    "thread_id": working_old.get("thread_id"),
+                    "comment_id": working_old.get("comment_id"),
+                    "status": "open",
+                    "carried_over": True,
+                    "is_new_finding": False,
+                }
+                if rejection_note:
+                    merged_open["recheck_note"] = rejection_note
+                carried_open.append(merged_open)
+                continue
+
+            # 3d. 若本轮已跑全量重审（例如 Force-Push 回退）且未重现 -> 自动消警
+            if review_mode in ("full", "full_fallback_force_push"):
+                newly_resolved.append(
+                    {
+                        **working_old,
+                        "status": "resolved",
+                        "auto_resolved": True,
+                        "resolved_in_sha": head_sha,
+                        "resolution_reason": "全量重审确认原问题已随提交消除",
+                    }
+                )
+                continue
+
+            # 3e. 增量模式：文件已删除 -> 零 Token 自动消警
+            if old_fp in deleted_paths or not (Path(repo_path) / mapped_fp).is_file():
+                newly_resolved.append(
+                    {
+                        **working_old,
+                        "status": "resolved",
+                        "auto_resolved": True,
+                        "resolved_in_sha": head_sha,
+                        "resolution_reason": "目标文件已在增量提交中删除",
+                    }
+                )
+                continue
+
+            # 3f. 增量模式：主文件及所有跨文件契约关联文件均未在本轮修改 -> 零 Token 延续未决状态
+            primary_touched = (old_fp in touched_paths) or (mapped_fp in touched_paths)
+            related_touched = any(
+                (orig_rp in touched_paths)
+                or (orig_rp in deleted_paths)
+                or (rp in touched_paths)
+                or (rp in deleted_paths)
+                for orig_rp, rp in zip(raw_related, mapped_related)
+            )
+            if not primary_touched and not related_touched:
+                carried_open.append(
+                    {
+                        **working_old,
+                        "status": "open",
+                        "carried_over": True,
+                        "is_new_finding": False,
+                    }
+                )
+                continue
+
+            # 3g. 增量模式：主文件或跨文件对端在本轮发生修改且未重报 -> 发起复核确认契约/缺陷是否真正修复
+            recheck_count += 1
+            inc_diff = diffs_map.get(mapped_fp) or ""
+            if primary_touched and not inc_diff:
+                try:
+                    fetched_diff = str(
+                        await hub.call_tool(
+                            "git",
+                            "get_file_diff",
+                            {
+                                "repo_path": repo_path,
+                                "file_path": mapped_fp,
+                                "base_ref": state.get("effective_base_ref") or pr_base_ref,
+                                "head_ref": state["head_ref"],
+                                "max_chars": 6000,
+                            },
+                        )
+                    )
+                    inc_diff = "" if fetched_diff == "(无文本差异)" else fetched_diff
+                except Exception:
+                    inc_diff = ""
+
+            async with llm_semaphore:
+                is_fixed, updated_ln, recheck_reason = await reverify_open_finding(
+                    working_old,
+                    repo_path=repo_path,
+                    incremental_diff=inc_diff,
+                    hub=hub,
+                    router=model_router,
+                    sarif_path=settings.sarif_report_path or "",
+                    related_files=mapped_related,
+                    effective_base_ref=state.get("effective_base_ref") or pr_base_ref,
+                    head_ref=state["head_ref"],
+                    file_diffs=diffs_map,
+                    tracer=tracer,
+                )
+
+            if is_fixed:
+                newly_resolved.append(
+                    {
+                        **working_old,
+                        "status": "resolved",
+                        "auto_resolved": True,
+                        "resolved_in_sha": head_sha,
+                        "resolution_reason": recheck_reason,
+                    }
+                )
+            else:
+                note_combined = f"{rejection_note} | {recheck_reason}" if rejection_note else recheck_reason
+                carried_open.append(
+                    {
+                        **working_old,
+                        "line": updated_ln,
+                        "status": "open",
+                        "carried_over": True,
+                        "is_new_finding": False,
+                        "recheck_note": note_combined,
+                    }
+                )
+
+        # 4. 处理本轮新发现的告警（过滤已被授权 `/dismiss` 豁免的指纹）
+        new_open: list[dict[str, Any]] = []
+        for idx, cur in enumerate(current_verified):
+            if idx in matched_current_indices:
+                continue
+            fid = str(cur["finding_id"]).lower()
+            rejection_note = ""
+            if fid in incoming_directives:
+                cmd = incoming_directives[fid]
+                allowed, reject_msg = _can_apply_dismiss(cur, cmd)
+                if allowed:
+                    dismissed_by_id[fid] = {
+                        **cur,
+                        "status": "dismissed",
+                        "dismiss_reason": cmd.get("reason") or cmd.get("dismiss_reason") or "人工确认误报豁免",
+                        "dismissed_by": cmd.get("dismissed_by", "developer"),
+                        "dismissed_at": cmd.get("dismissed_at", ""),
+                        "dismiss_comment_id": cmd.get("comment_id"),
+                        "newly_dismissed": True,
+                    }
+                    continue
+                rejection_note = reject_msg
+                rejected_dismiss.append({**cmd, "finding_id": fid, "rejection_reason": reject_msg})
+            elif fid in dismissed_by_id:
+                old_cmd = dismissed_by_id[fid]
+                dismissed_by_id[fid] = {
+                    **cur,
+                    **old_cmd,
+                    "status": "dismissed",
+                    "newly_dismissed": False,
+                }
+                continue
+            new_open.append(
+                {
+                    **cur,
+                    "first_seen_sha": head_sha,
+                    "status": "open",
+                    "carried_over": False,
+                    "is_new_finding": True,
+                    **({"recheck_note": rejection_note} if rejection_note else {}),
+                }
+            )
+
+        active_open = sorted(
+            new_open + carried_open,
+            key=lambda x: (str(x.get("file", "")), int(x.get("line", 0) or 0)),
+        )
+        all_dismissed = list(dismissed_by_id.values())
+        all_resolved_history = prev_resolved_history + [compact_finding_for_state(r) for r in newly_resolved]
+
+        # 5. 计算阻断门禁与 Auto-Fix 轮次熔断护栏（MAX_REVIEW_FIX_ROUNDS = 3）
+        prev_fix_round = int(prev_state.get("fix_round", 0) or 0)
+        prev_tripped = bool(prev_state.get("circuit_breaker_tripped", False))
+        prev_anchor_sha = str(prev_state.get("autofix_anchor_sha") or prev_state.get("last_reviewed_sha") or "")
+        is_worktree_hook = str(state.get("base_ref") or "").upper() in ("WORKTREE", "STAGED")
+
+        prev_blocking_ids = {
+            str(f.get("finding_id") or "").lower()
+            for f in prev_open_raw
+            if f.get("scope") != "pre_existing" and (f.get("tier") == "blocking" or bool(f.get("blocking_security")))
+        } - {""}
+        curr_blocking_ids = {
+            str(f.get("finding_id") or "").lower()
+            for f in active_open
+            if f.get("scope") != "pre_existing" and (f.get("tier") == "blocking" or bool(f.get("blocking_security")))
+        } - {""}
+        has_overlapping_blocking = bool(prev_blocking_ids & curr_blocking_ids)
+
+        if state.get("fix_round") is not None:
+            effective_fix_round = int(state["fix_round"] or 0)
+        elif state.get("is_auto_fix_round"):
+            # 若上一轮已熔断且人工已消除原阻断项，或本地 Hook 切换到新基准 Commit 且无原阻断延续，自动归零重新按第 1 轮计数
+            if prev_fix_round > 0 and not has_overlapping_blocking and (
+                prev_tripped or (is_worktree_hook and prev_anchor_sha and prev_anchor_sha != head_sha)
+            ):
+                prev_fix_round = 0
+            effective_fix_round = prev_fix_round + 1
+        else:
+            effective_fix_round = prev_fix_round
+
+        gate_res = evaluate_gate_policy(active_open, fail_on=settings.fail_on)
+        cb_res = evaluate_autofix_circuit_breaker(
+            fix_round=effective_fix_round,
+            max_rounds=settings.max_review_fix_rounds,
+            open_findings=active_open,
+        )
+
+        # 6. 统计增量省 Token 比例并组装下一轮持久化状态包
+        current_llm_tokens = tracer.total_llm_tokens if tracer else 0
+        if review_mode in ("full", "full_fallback_force_push"):
+            baseline_full_tokens = current_llm_tokens
+        else:
+            baseline_full_tokens = int(prev_state.get("last_full_review_tokens", 0) or 0)
+
+        review_round = int(prev_state.get("review_round", 0) or 0) + 1
+        next_lifecycle_state = {
+            "schema_version": 1,
+            "pr_base_ref": pr_base_ref,
+            "last_reviewed_sha": head_sha,
+            "autofix_anchor_sha": head_sha,
+            "pr_risk_tier": state.get("risk_tier", "L1"),
+            "pr_codeowners": state.get("codeowners") or [],
+            "review_round": review_round,
+            "fix_round": cb_res["fix_round"],
+            "circuit_breaker_tripped": cb_res["tripped"],
+            "last_full_review_tokens": baseline_full_tokens,
+            "open_findings": [compact_finding_for_state(f) for f in active_open],
+            "dismissed_findings": [
+                {
+                    **compact_finding_for_state(d),
+                    "dismiss_reason": d.get("dismiss_reason"),
+                    "dismissed_by": d.get("dismissed_by"),
+                    "dismissed_at": d.get("dismissed_at"),
+                }
+                for d in all_dismissed
+            ],
+            "resolved_findings": all_resolved_history[-50:],
+        }
+
+        savings_ratio = 0.0
+        guardrails_snapshot: dict[str, float] = {
+            "finding_acceptance_rate": 0.0,
+            "fp_dismiss_rate": 0.0,
+            "auto_resolved_rate": 0.0,
+            "escaped_revert_rate": 0.0,
+        }
+        if tracer is not None:
+            tracer.set_degraded_models(model_router.degraded_models)
+            tracer.record_phase2_outcome(verified_findings=active_open)
+            tracer.record_phase3_lifecycle(
+                review_mode=review_mode,
+                baseline_full_tokens=baseline_full_tokens,
+                incremental_rechecks=recheck_count,
+                auto_resolved=len(newly_resolved),
+                dismissed=len(all_dismissed),
+                carried_over=len(carried_open),
+                fix_round=cb_res["fix_round"],
+                circuit_breaker_tripped=cb_res["tripped"],
+                prev_open_count=len(prev_open_raw),
+                cumulative_resolved=len(all_resolved_history),
+            )
+            savings_ratio = tracer.incremental_token_savings_ratio
+            guardrails_snapshot = {
+                "finding_acceptance_rate": tracer.finding_acceptance_rate,
+                "fp_dismiss_rate": tracer.fp_dismiss_rate,
+                "auto_resolved_rate": tracer.auto_resolved_rate,
+                "escaped_revert_rate": tracer.escaped_revert_rate,
+            }
+            tracer.record_span(
+                "finding_lifecycle",
+                "node",
+                t0,
+                {
+                    "review_mode": review_mode,
+                    "new_open": len(new_open),
+                    "carried_open": len(carried_open),
+                    "auto_resolved": len(newly_resolved),
+                    "dismissed": len(all_dismissed),
+                    "rechecks": recheck_count,
+                    "gate_conclusion": gate_res["conclusion"],
+                    "circuit_breaker_tripped": cb_res["tripped"],
+                    "incremental_token_savings_ratio": savings_ratio,
+                    **guardrails_snapshot,
+                },
+            )
+
+        if review_mode != "full" or newly_resolved or all_dismissed or cb_res["tripped"]:
+            _log(
+                f"[Node: finding_lifecycle] mode={review_mode} | 未决={len(active_open)} "
+                f"(新增={len(new_open)}, 延续={len(carried_open)}) | 自动消警={len(newly_resolved)} | "
+                f"人工豁免={len(all_dismissed)} | Gate={gate_res['conclusion']} "
+                f"(fail_on={gate_res['fail_on']}) | Token节省={savings_ratio*100:.1f}%"
+            )
+        if cb_res["tripped"]:
+            _log(f"  [CIRCUIT BREAKER] {cb_res['escalation_message']}")
+
+        return {
+            "verified_findings": active_open,
+            "folded_findings": current_folded,
+            "new_findings": new_open,
+            "carried_over_findings": carried_open,
+            "auto_resolved_findings": newly_resolved,
+            "dismissed_findings": all_dismissed,
+            "rejected_dismiss_directives": rejected_dismiss,
+            "gate_result": gate_res,
+            "circuit_breaker": cb_res,
+            "lifecycle_state": next_lifecycle_state,
+            "incremental_token_savings_ratio": savings_ratio,
+            "static_interception_rate": tracer.static_interception_rate if tracer else 0.0,
+            "degraded_models": model_router.degraded_models,
+            "provider_fallback_count": model_router.provider_fallback_count,
+            "adaptive_routing_adjustments": list(model_router.adaptive_adjustments),
+            "business_guardrails": guardrails_snapshot,
         }
 
     async def pr_explainer_node(state: PRReviewState) -> dict[str, Any]:
@@ -1276,6 +2119,7 @@ def build_review_graph(
     builder.add_node("pr_cross_file_synthesizer", pr_cross_file_synthesizer_node)
     builder.add_node("semantic_cluster_dedup", semantic_cluster_dedup_node)
     builder.add_node("verifier", verifier_node)
+    builder.add_node("finding_lifecycle", finding_lifecycle_node)
     builder.add_node("pr_explainer", pr_explainer_node)
 
     builder.add_edge(START, "collect_diff")
@@ -1290,7 +2134,8 @@ def build_review_graph(
     builder.add_edge("security_auditor", "pr_cross_file_synthesizer")
     builder.add_edge("pr_cross_file_synthesizer", "semantic_cluster_dedup")
     builder.add_edge("semantic_cluster_dedup", "verifier")
-    builder.add_edge("verifier", "pr_explainer")
+    builder.add_edge("verifier", "finding_lifecycle")
+    builder.add_edge("finding_lifecycle", "pr_explainer")
     builder.add_edge("pr_explainer", END)
 
     return builder.compile(checkpointer=MemorySaver())
@@ -1355,8 +2200,9 @@ def _mock_review(
     retrieved_kb: list[Any],
     hunter_role: str = "hunter_primary",
     static_direct: list[dict[str, Any]] | None = None,
+    repo_rules: RepoReviewRulesBundle | None = None,
 ) -> list[dict[str, Any]]:
-    """无 API Key 时的确定性规则模拟审查（覆盖跨文件 AST 消歧、L2 双猎手互补、C++ 跨文件与静态前置协同）。"""
+    """无 API Key 时的确定性规则模拟审查（覆盖跨文件 AST 消歧、L2 双猎手互补、C++ 跨文件、静态前置与仓库级规范协同）。"""
     findings: list[dict[str, Any]] = []
     skill_names = [s.meta.name for s in matched_skills]
     kb_titles = [r.chunk.title for r in retrieved_kb]
@@ -1367,10 +2213,32 @@ def _mock_review(
         ln[1:] for ln in diff_text.splitlines() if ln.startswith("+") and not ln.startswith("+++")
     )
 
+    # Phase 4.1.1：执行目标仓库 REVIEW_RULES.md / CLAUDE.md 中声明的禁令规则
+    if repo_rules and repo_rules.forbidden_patterns:
+        hunks = parse_diff_hunk_ranges(diff_text)
+        base_ln = hunks[0][0] if hunks else 1
+        for fb in repo_rules.forbidden_patterns:
+            pat = str(fb.get("pattern") or "")
+            if pat and pat.lower() in added_blob.lower():
+                findings.append(
+                    {
+                        "file": file_path,
+                        "line": base_ln,
+                        "category": fb.get("category", "reliability"),
+                        "severity": fb.get("severity", "high"),
+                        "confidence": 0.94,
+                        "scope": "introduced",
+                        "tier": fb.get("tier", "blocking"),
+                        "evidence": f"新增代码命中仓库规范 `{fb.get('source_rule_file')}` 禁用模式 `{pat}`",
+                        "message": f"[Mock] {fb.get('message')}",
+                    }
+                )
+
     caller_has_lock = (
         "lock" in refs_blob.lower()
         or "with self._lock" in refs_blob.lower()
         or "_batch_lock" in file_content.lower()
+        or ("with self._lock" in file_content.lower() and "<=" in file_content)
     )
     if ("deduct" in added_blob or "balances[" in added_blob) and not caller_has_lock:
         findings.append(
@@ -1484,7 +2352,7 @@ def _mock_review(
                 "message": f"[Mock] 500Hz 实时控制环路持锁执行阻塞文件 I/O 易触发 Watchdog 复位，且未校验 IMU NaN 异常值 {tag}",
             }
         )
-    if "ORDER BY {" in added_blob or "order by {" in added_blob.lower():
+    if ("ORDER BY {" in added_blob or "order by {" in added_blob.lower()) and "allowed_" not in added_blob.lower() and "whitelist" not in added_blob.lower():
         hunks = parse_diff_hunk_ranges(diff_text)
         target_line = hunks[0][0] + 4 if hunks else 540
         findings.append(
@@ -1517,7 +2385,16 @@ def _mock_review(
                 "message": f"[Mock] JWT 鉴权解码禁用了签名校验 (verify_signature=False)，攻击者可伪造任意身份令牌绕过鉴权 {tag}",
             }
         )
-    if hunter_role == "hunter_secondary" and "tenant_id" in file_content and "claims.get(\"sub\")" in added_blob and "tenant_id" not in added_blob:
+    if (
+        hunter_role == "hunter_secondary"
+        and "tenant_id" in file_content
+        and 'claims.get("sub"' in added_blob
+        and "tenant_id" not in added_blob
+        and (
+            'claims.get("tenant_id")' not in file_content
+            or file_content.find("if fast_hint") < file_content.find('claims.get("tenant_id")')
+        )
+    ):
         findings.append(
             {
                 "file": file_path,
@@ -1737,6 +2614,7 @@ async def _hybrid_llm_review(
     enable_structured_scope: bool = True,
     static_clues: list[dict[str, Any]] | None = None,
     static_direct: list[dict[str, Any]] | None = None,
+    repo_rules_context: str = "",
     tracer: ReviewTracer | None = None,
     log_fn=print,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, str]:
@@ -1811,8 +2689,14 @@ async def _hybrid_llm_review(
         "若调用方已经加锁/判空/做了输入或长度边界校验，则不要误报。\n"
         f"最终回答必须严格为一个 JSON 对象（不要输出 Markdown 解释文字）：\n{schema_spec}"
     )
+    repo_rules_section = (
+        f"### 目标仓库专属审查规范（REVIEW_RULES.md / CLAUDE.md 就近层级覆盖）\n{repo_rules_context}\n\n"
+        if repo_rules_context
+        else ""
+    )
     user_prompt = (
         f"请审查文件 `{file_path}` 的本次变更。\n\n"
+        f"{repo_rules_section}"
         f"### 动态加载的领域审查 Skill\n{skills_block}\n\n"
         f"### 召回的团队规范与历史故障案例（Hybrid RAG）\n{kb_block}\n\n"
         f"### 本次 Git Diff\n```diff\n{diff_text}\n```\n\n"
@@ -1951,6 +2835,7 @@ async def _llm_security_audit(
     sec_skills: list[Any],
     static_clues: list[dict[str, Any]],
     static_direct: list[dict[str, Any]],
+    repo_rules_context: str = "",
     tracer: ReviewTracer | None = None,
     log_fn=print,
 ) -> tuple[list[dict[str, Any]], str, str]:
@@ -1976,7 +2861,8 @@ async def _llm_security_audit(
         '"confidence": 0.85~0.99, "scope": "introduced", "tier": "blocking", '
         '"evidence": "污点源->汇聚点行号证据(<=45字)", "message": "安全漏洞根因与修复方案(<=110字)"}]}\n\n'
         f"### 安全专审规范\n{skills_txt}\n\n"
-        f"### 静态扫描已直通入库项: {direct_txt}\n"
+        + (f"### 目标仓库专属安全与架构约定\n{repo_rules_context}\n\n" if repo_rules_context else "")
+        + f"### 静态扫描已直通入库项: {direct_txt}\n"
         f"### 静态前置安全线索: {clues_txt}\n\n"
         f"### 文件 `{file_path}` Git Diff\n```diff\n{diff_text[:6000]}\n```\n\n"
         f"### 文件关键窗口\n```\n{file_content[:4500]}\n```\n\n"
@@ -2004,6 +2890,7 @@ async def _llm_cross_file_synthesize(
     file_evidence: dict[str, dict[str, Any]],
     tracer: ReviewTracer | None = None,
     log_fn=print,
+    repo_rules_context: str = "",
 ) -> tuple[list[dict[str, Any]], str, str]:
     """
     Phase 2.2.2：PR 级跨文件契约合成审查。
@@ -2046,6 +2933,7 @@ async def _llm_cross_file_synthesize(
         '"category": "logic|reliability|security", "severity": "high|medium", "confidence": 0.85~0.99, '
         '"tier": "blocking|non_blocking", "evidence": "定义文件行号 <-> 调用方文件行号契约冲突证据", '
         '"message": "跨文件契约破坏根因与需同步适配的调用点(<=120字)"}]}\n\n'
+        + (f"### 目标仓库专属架构与跨模块审查规范（REVIEW_RULES.md / CLAUDE.md）\n{repo_rules_context}\n\n" if repo_rules_context else "")
         + "\n\n".join(sections)
     )
     res = await router.chat(
@@ -2384,8 +3272,11 @@ async def _verify_mode_a_batch(
     max_verify_steps: int,
     tracer: ReviewTracer | None,
     log_fn=print,
+    *,
+    negative_examples_block: str = "",
+    repo_rules_context: str = "",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """模式 A：异构单 Critic 批量核验（含跨文件证据注入、按需只读 MCP、漏输出 ID 重试与防 Fail-open）。"""
+    """模式 A：异构单 Critic 批量核验（含跨文件证据、负样本抑制索引、按需只读 MCP、漏输出 ID 重试与防 Fail-open）。"""
     sanitized = [_sanitize_candidate_for_critic(i, c) for i, c in enumerate(candidates)]
     valid_ids = list(range(len(candidates)))
     target_files = {str(c.get("file", "")) for c in candidates}
@@ -2398,12 +3289,19 @@ async def _verify_mode_a_batch(
         max_verify_steps if _needs_extra_mcp_verification(target_files, file_evidence, file_diffs) else 0
     )
 
+    extra_memory_block = ""
+    if repo_rules_context:
+        extra_memory_block += f"### 目标仓库审查约定（REVIEW_RULES.md / CLAUDE.md）\n{repo_rules_context}\n\n"
+    if negative_examples_block:
+        extra_memory_block += f"{negative_examples_block}\n\n"
+
     prompt = (
         "你是独立异构代码审查【证据核验官（Mode A Critic）】。\n"
         f"{CRITIC_CORE_RULES}\n"
         "严格返回 JSON（每条原因不超过 50 字）：\n"
         '{"decisions": [{"id": 0, "verdict": "keep|drop", "scope": "introduced|pre_existing", '
         '"tier": "blocking|non_blocking|nit", "reason": "简明证据理由"}]}\n\n'
+        f"{extra_memory_block}"
         f"### 待核验候选告警\n```json\n{json.dumps(sanitized, ensure_ascii=False, indent=2)}\n```\n\n"
         f"### 同批次全部候选概览（识别附带加固与重复拆分）\n```json\n{json.dumps(siblings, ensure_ascii=False)}\n```\n\n"
         f"### 代码与跨文件证据\n{ctx_block}"
@@ -2441,6 +3339,7 @@ async def _verify_mode_a_batch(
             "上一轮核验遗漏了以下候选告警 ID，请立即补充裁决（严格返回 JSON）：\n"
             '{"decisions": [{"id": 0, "verdict": "keep|drop", "scope": "introduced|pre_existing", '
             '"tier": "blocking|non_blocking|nit", "reason": "..."}]}\n\n'
+            f"{extra_memory_block}"
             f"### 遗漏项\n```json\n{json.dumps(retry_items, ensure_ascii=False, indent=2)}\n```\n\n"
             f"### 代码证据\n{ctx_block}"
         )
@@ -2518,6 +3417,9 @@ async def _verify_mode_b_batch(
     semaphore: asyncio.Semaphore,
     tracer: ReviewTracer | None,
     log_fn=print,
+    *,
+    negative_examples_block: str = "",
+    repo_rules_context: str = "",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """
     模式 B（高危/L2 异构双审仲裁面板）：
@@ -2537,12 +3439,19 @@ async def _verify_mode_b_batch(
         else 0
     )
 
+    extra_memory_block = ""
+    if repo_rules_context:
+        extra_memory_block += f"### 目标仓库审查约定（REVIEW_RULES.md / CLAUDE.md）\n{repo_rules_context}\n\n"
+    if negative_examples_block:
+        extra_memory_block += f"{negative_examples_block}\n\n"
+
     prompt_seat1 = (
         "你是异构仲裁席位 #1【调用链可达性、生命周期与 Diff 边界核验官】。\n"
         f"{CRITIC_CORE_RULES}\n"
         "请对每条待核验候选告警独立给出裁决（每条 reason 不超过 45 字），严格返回 JSON：\n"
         '{"decisions": [{"id": 0, "verdict": "keep|drop", "scope": "introduced|pre_existing", '
         '"tier": "blocking|non_blocking|nit", "reason": "简短客观证据"}]}\n\n'
+        f"{extra_memory_block}"
         f"### 待核验高危候选列表\n```json\n{json.dumps(sanitized, ensure_ascii=False, indent=2)}\n```\n\n"
         f"### 本次 PR 全部候选概览\n```json\n{sib_json}\n```\n\n"
         f"### 代码与跨文件证据\n{ctx_block}"
@@ -2555,6 +3464,7 @@ async def _verify_mode_b_batch(
         "严格返回 JSON（每条 reason 不超过 45 字）：\n"
         '{"decisions": [{"id": 0, "verdict": "keep|drop", "scope": "introduced|pre_existing", '
         '"tier": "blocking|non_blocking|nit", "reason": "简短客观理由"}]}\n\n'
+        f"{extra_memory_block}"
         f"### 待核验高危候选列表\n```json\n{json.dumps(sanitized, ensure_ascii=False, indent=2)}\n```\n\n"
         f"### 本次 PR 全部候选概览\n```json\n{sib_json}\n```\n\n"
         f"### 代码与跨文件证据\n{ctx_block}"
@@ -2595,7 +3505,9 @@ async def _verify_mode_b_batch(
                 "请补充以下遗漏 ID 的裁决，严格返回 JSON：\n"
                 '{"decisions": [{"id": 0, "verdict": "keep|drop", "scope": "introduced|pre_existing", '
                 '"tier": "blocking|non_blocking|nit", "reason": "..."}]}\n\n'
-                f"{json.dumps(retry_sub, ensure_ascii=False)}"
+                f"{extra_memory_block}"
+                f"### 遗漏项\n```json\n{json.dumps(retry_sub, ensure_ascii=False, indent=2)}\n```\n\n"
+                f"### 代码与跨文件证据\n{ctx_block}"
             )
             r_res = await router.chat(
                 role=role,
@@ -2758,6 +3670,7 @@ async def _verify_mode_b_batch(
             "两位上游 Critic 对以下候选告警产生了 1:1 分歧，请结合双方正反理由与原始代码证据做出终裁（严格返回 JSON）：\n"
             '{"decisions": [{"id": 0, "verdict": "keep|drop", "scope": "introduced|pre_existing", '
             '"tier": "blocking|non_blocking|nit", "reason": "终裁结论(<=45字)"}]}\n\n'
+            f"{extra_memory_block}"
             f"### 分歧争议项\n```json\n{json.dumps(dispute_payload, ensure_ascii=False, indent=2)}\n```\n\n"
             f"### 本次 PR 全部候选概览\n```json\n{sib_json}\n```\n\n"
             f"### 代码与跨文件证据\n{ctx_block}"
@@ -2844,6 +3757,9 @@ async def _verify_single_mode_b_item(
     semaphore: asyncio.Semaphore,
     tracer: ReviewTracer | None,
     log_fn=print,
+    *,
+    negative_examples_block: str = "",
+    repo_rules_context: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """单条 Mode B 验证封装（委托给 _verify_mode_b_batch，兼容细粒度单元测试）。"""
     kept, folded, dropped = await _verify_mode_b_batch(
@@ -2859,6 +3775,8 @@ async def _verify_single_mode_b_item(
         semaphore=semaphore,
         tracer=tracer,
         log_fn=log_fn,
+        negative_examples_block=negative_examples_block,
+        repo_rules_context=repo_rules_context,
     )
     if kept:
         return "kept", kept[0]
@@ -2878,11 +3796,15 @@ async def _run_cross_model_verification(
     file_evidence: dict[str, dict[str, Any]],
     max_verify_steps: int,
     semaphore: asyncio.Semaphore,
+    negative_examples: list[RetrievedNegativePattern] | None = None,
+    repo_rules_context: str = "",
     tracer: ReviewTracer | None = None,
     log_fn=print,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """协调 Mode A 与 Mode B 异构交叉审验（支持 Mock 模拟与真实多模型并发执行）。"""
+    """协调 Mode A 与 Mode B 异构交叉审验（支持负样本抑制索引、Mock 模拟与真实多模型并发执行）。"""
     t0 = time.perf_counter()
+    neg_list = list(negative_examples or [])
+    neg_block = format_negative_examples_for_critic(neg_list)
 
     if router.use_mock and router._client_factory is None:
         kept, folded, dropped = [], [], []
@@ -2891,7 +3813,25 @@ async def _run_cross_model_verification(
         for item in candidates:
             is_high_or_sec = item.get("severity") == "high" or item.get("category") == "security"
             use_mode_b = verification_mode == "mode_b_all" or is_high_or_sec
-            if "过度假设" in str(item.get("message", "")) or item.get("severity") == "low":
+            item_fp = str(item.get("file") or "")
+            item_ev = file_evidence.get(item_fp) or {}
+            neg_hit = evaluate_negative_pattern_suppression(
+                item,
+                neg_list,
+                diff_text=file_diffs.get(item_fp, ""),
+                hunk_context=str(item_ev.get("hunk_context") or ""),
+                cross_file_refs_text=json.dumps(item_ev.get("cross_file_refs") or {}, ensure_ascii=False),
+            )
+            if neg_hit is not None:
+                if use_mode_b and tracer:
+                    tracer.record_critic_vote(agreed=True, used_tie_breaker=False)
+                dropped.append(
+                    {
+                        **item,
+                        "drop_reason": f"Mode A/B Critic 负样本抑制 ({neg_hit.pattern.pattern_id}): 满足已验证安全前置条件 {list(neg_hit.pattern.guard_signals)}",
+                    }
+                )
+            elif "过度假设" in str(item.get("message", "")) or item.get("severity") == "low":
                 if use_mode_b and tracer:
                     tracer.record_critic_vote(agreed=True, used_tie_breaker=False)
                 dropped.append({**item, "drop_reason": "Mode A/B Mock Critic 证伪: 属于过度假设或低价值噪声"})
@@ -2925,7 +3865,7 @@ async def _run_cross_model_verification(
                 "cross_model_critic_mock",
                 "critic",
                 t0,
-                {"model": c1, "candidates": len(candidates)},
+                {"model": c1, "candidates": len(candidates), "negative_examples": len(neg_list)},
                 prompt_tokens=260,
                 completion_tokens=90,
             )
@@ -2974,6 +3914,8 @@ async def _run_cross_model_verification(
             max_verify_steps=max_verify_steps,
             tracer=tracer,
             log_fn=log_fn,
+            negative_examples_block=neg_block,
+            repo_rules_context=repo_rules_context,
         )
         kept.extend(a_kept)
         folded.extend(a_folded)
@@ -2993,6 +3935,8 @@ async def _run_cross_model_verification(
             semaphore=semaphore,
             tracer=tracer,
             log_fn=log_fn,
+            negative_examples_block=neg_block,
+            repo_rules_context=repo_rules_context,
         )
         kept.extend(b_kept)
         folded.extend(b_folded)

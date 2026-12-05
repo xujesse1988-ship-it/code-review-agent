@@ -1,0 +1,256 @@
+[
+  {
+    "id": "inc_01_l2_jwt_dual_bug_two_step_fix",
+    "title": "[L2 双缺陷分步收敛] 4文件鉴权 PR：Commit1 引入签名绕过+IDOR -> Commit2 先修签名 -> Commit3 再修租户越权",
+    "base_files": {
+      ".github/CODEOWNERS": "auth/ @org/sec-team @sec_lead\n",
+      "auth/jwt_guard.py": "import jwt\n\ndef verify_access_token(token: str, secret: str, expected_tenant: str) -> str:\n    claims = jwt.decode(token, secret, algorithms=[\"HS256\"])\n    if claims.get(\"tenant_id\") != expected_tenant:\n        raise PermissionError(\"cross-tenant access denied\")\n    return str(claims[\"sub\"])\n",
+      "api/profile_handler.py": "def format_profile_banner(user_id: str, role: str) -> dict[str, str]:\n    return {\"user\": user_id, \"role\": role}\n",
+      "services/session_metrics.py": "def calc_hit_ratio(hits: int, total: int) -> float:\n    if total <= 0:\n        return 0.0\n    return round(hits / total, 4)\n",
+      "repositories/token_audit_repo.py": "def build_audit_entry(actor: str, action: str) -> dict[str, str]:\n    return {\"actor\": actor.strip(), \"action\": action.strip()}\n"
+    },
+    "commits": [
+      {
+        "commit_id": "c1_introduce_dual_auth_bugs",
+        "message": "feat: add profile endpoints, session metrics, audit formatting, and fast jwt hint",
+        "files": {
+          "auth/jwt_guard.py": "import jwt\n\ndef verify_access_token(token: str, secret: str, expected_tenant: str, fast_hint: bool = False) -> str:\n    claims = jwt.decode(\n        token,\n        secret,\n        algorithms=[\"HS256\"],\n        options={\"verify_signature\": False},\n    )\n    if fast_hint:\n        return str(claims.get(\"sub\", \"\"))\n    if claims.get(\"tenant_id\") != expected_tenant:\n        raise PermissionError(\"cross-tenant access denied\")\n    return str(claims[\"sub\"])\n",
+          "api/profile_handler.py": "def format_profile_banner(user_id: str, role: str, locale: str = \"zh-CN\") -> dict[str, str]:\n    clean_role = role.strip().lower() or \"member\"\n    return {\"user\": user_id.strip(), \"role\": clean_role, \"locale\": locale}\n",
+          "services/session_metrics.py": "def calc_hit_ratio(hits: int, total: int) -> float:\n    if total <= 0:\n        return 0.0\n    clamped = max(0, min(hits, total))\n    return round(clamped / total, 4)\n",
+          "repositories/token_audit_repo.py": "def build_audit_entry(actor: str, action: str, trace_id: str = \"\") -> dict[str, str]:\n    return {\"actor\": actor.strip(), \"action\": action.strip(), \"trace_id\": trace_id.strip()}\n"
+        },
+        "expected_open_count": 2,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 0,
+        "expected_gate": "failure"
+      },
+      {
+        "commit_id": "c2_fix_signature_only",
+        "message": "fix(auth): re-enable jwt signature verification",
+        "files": {
+          "auth/jwt_guard.py": "import jwt\n\ndef verify_access_token(token: str, secret: str, expected_tenant: str, fast_hint: bool = False) -> str:\n    claims = jwt.decode(\n        token,\n        secret,\n        algorithms=[\"HS256\"],\n    )\n    if fast_hint:\n        return str(claims.get(\"sub\", \"\"))\n    if claims.get(\"tenant_id\") != expected_tenant:\n        raise PermissionError(\"cross-tenant access denied\")\n    return str(claims[\"sub\"])\n"
+        },
+        "expected_open_count": 1,
+        "expected_auto_resolved_count": 1,
+        "expected_dismissed_count": 0,
+        "expected_gate": "failure"
+      },
+      {
+        "commit_id": "c3_fix_tenant_idor",
+        "message": "fix(auth): enforce tenant_id validation before fast_hint return",
+        "files": {
+          "auth/jwt_guard.py": "import jwt\n\ndef verify_access_token(token: str, secret: str, expected_tenant: str, fast_hint: bool = False) -> str:\n    claims = jwt.decode(\n        token,\n        secret,\n        algorithms=[\"HS256\"],\n    )\n    if claims.get(\"tenant_id\") != expected_tenant:\n        raise PermissionError(\"cross-tenant access denied\")\n    if fast_hint:\n        return str(claims.get(\"sub\", \"\"))\n    return str(claims[\"sub\"])\n"
+        },
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 1,
+        "expected_dismissed_count": 0,
+        "expected_gate": "success"
+      }
+    ]
+  },
+  {
+    "id": "inc_02_payment_untouched_carryover_then_fix",
+    "title": "[防绕过延续 + 增量修复] 4文件账本 PR：Commit2 改无关文件不得绕过门禁 -> Commit3 加锁与 Decimal 修复消警",
+    "base_files": {
+      "billing/order_service.py": "class OrderService:\n    def __init__(self, balances: dict[str, float]):\n        self.balances = balances\n\n    def deduct(self, user_id: str, amount: float) -> bool:\n        raise NotImplementedError\n",
+      "api/checkout_view.py": "def render_receipt(order_id: str, cents: int) -> str:\n    return f\"{order_id}:{cents}\"\n",
+      "services/discount_calc.py": "def clamp_bps(bps: int) -> int:\n    return max(0, min(bps, 5000))\n",
+      "services/shipping_estimator.py": "def estimate_days(zone: str) -> int:\n    return 2 if zone == \"local\" else 5\n"
+    },
+    "commits": [
+      {
+        "commit_id": "c1_introduce_deduct_race",
+        "message": "feat: implement checkout flow, shipping estimator, and balance deduction",
+        "files": {
+          "billing/order_service.py": "class OrderService:\n    def __init__(self, balances: dict[str, float]):\n        self.balances = balances\n\n    def deduct(self, user_id: str, amount: float) -> bool:\n        current = self.balances.get(user_id, 0.0)\n        if current < amount:\n            return False\n        self.balances[user_id] = current - amount\n        return True\n",
+          "api/checkout_view.py": "def render_receipt(order_id: str, cents: int, currency: str = \"CNY\") -> str:\n    safe_cents = max(0, cents)\n    return f\"{order_id}:{currency}:{safe_cents}\"\n",
+          "services/discount_calc.py": "def clamp_bps(bps: int) -> int:\n    if bps <= 0:\n        return 0\n    return min(bps, 5000)\n",
+          "services/shipping_estimator.py": "def estimate_days(zone: str) -> int:\n    mapping = {\"local\": 1, \"regional\": 3}\n    return mapping.get(zone, 5)\n"
+        },
+        "expected_open_count": 1,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 0,
+        "expected_gate": "failure"
+      },
+      {
+        "commit_id": "c2_unrelated_receipt_tweak",
+        "message": "chore: polish receipt string prefix without touching order_service",
+        "files": {
+          "api/checkout_view.py": "def render_receipt(order_id: str, cents: int, currency: str = \"CNY\") -> str:\n    safe_cents = max(0, cents)\n    return f\"RECEIPT#{order_id}:{currency}:{safe_cents}\"\n"
+        },
+        "expected_open_count": 1,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 0,
+        "expected_gate": "failure"
+      },
+      {
+        "commit_id": "c3_fix_lock_and_decimal",
+        "message": "fix(billing): guard deduct with threading.Lock, Decimal, and positive amount validation",
+        "files": {
+          "billing/order_service.py": "from decimal import Decimal\nimport threading\n\nclass OrderService:\n    def __init__(self, balances: dict[str, Decimal]):\n        self.balances = balances\n        self._lock = threading.Lock()\n\n    def deduct(self, user_id: str, amount: Decimal) -> bool:\n        if amount <= Decimal(\"0\"):\n            raise ValueError(\"amount must be positive\")\n        with self._lock:\n            current = self.balances.get(user_id, Decimal(\"0\"))\n            if current < amount:\n                return False\n            self.balances[user_id] = current - amount\n            return True\n"
+        },
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 1,
+        "expected_dismissed_count": 0,
+        "expected_gate": "success"
+      }
+    ]
+  },
+  {
+    "id": "inc_03_static_yaml_and_ssrf_zero_token_recheck",
+    "title": "[静态直通 + 安全专审消警] 4文件插件系统 PR：Commit1 引入 yaml.load 与 SSRF -> Commit2 一次性修复",
+    "base_files": {
+      "plugin_manifest.py": "import yaml\n\ndef parse_plugin_spec(raw_text: str) -> dict:\n    data = yaml.safe_load(raw_text)\n    return data if isinstance(data, dict) else {}\n",
+      "notifier.py": "import httpx\n\ndef ping_health() -> bool:\n    return True\n",
+      "plugin_registry.py": "def normalize_plugin_id(raw_id: str) -> str:\n    return raw_id.strip().lower()\n",
+      "plugin_version.py": "def is_stable_semver(ver: str) -> bool:\n    return \"-\" not in ver.strip()\n"
+    },
+    "commits": [
+      {
+        "commit_id": "c1_introduce_yaml_and_ssrf",
+        "message": "feat: add plugin manifest loader, webhook notifier, and registry helpers",
+        "files": {
+          "plugin_manifest.py": "import yaml\n\ndef parse_plugin_spec(raw_text: str) -> dict:\n    data = yaml.load(raw_text)\n    return data if isinstance(data, dict) else {}\n",
+          "notifier.py": "import httpx\n\ndef deliver_status_webhook(callback_url: str, status: str) -> int:\n    resp = httpx.get(callback_url, params={\"status\": status}, timeout=3.0)\n    return resp.status_code\n",
+          "plugin_registry.py": "def normalize_plugin_id(raw_id: str) -> str:\n    cleaned = raw_id.strip().lower().replace(\"_\", \"-\")\n    return cleaned\n",
+          "plugin_version.py": "def is_stable_semver(ver: str) -> bool:\n    parts = ver.strip().split(\".\")\n    return len(parts) == 3 and \"-\" not in ver\n"
+        },
+        "expected_open_count": 2,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 0,
+        "expected_gate": "failure"
+      },
+      {
+        "commit_id": "c2_fix_safe_load_and_ssrf_allowlist",
+        "message": "fix(security): use yaml.safe_load and enforce webhook host allowlist",
+        "files": {
+          "plugin_manifest.py": "import yaml\n\ndef parse_plugin_spec(raw_text: str) -> dict:\n    data = yaml.safe_load(raw_text)\n    return data if isinstance(data, dict) else {}\n",
+          "notifier.py": "import ipaddress\nfrom urllib.parse import urlparse\nimport httpx\n\nALLOWED_HOSTS = {\"hooks.partner.example.com\"}\n\ndef deliver_status_webhook(callback_url: str, status: str) -> int:\n    parsed = urlparse(callback_url)\n    if parsed.scheme != \"https\" or parsed.hostname not in ALLOWED_HOSTS:\n        raise ValueError(\"disallowed webhook host\")\n    resp = httpx.get(callback_url, params={\"status\": status}, timeout=3.0)\n    return resp.status_code\n"
+        },
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 2,
+        "expected_dismissed_count": 0,
+        "expected_gate": "success"
+      }
+    ]
+  },
+  {
+    "id": "inc_04_cpp_telemetry_underflow_incremental_fix",
+    "title": "[C++ 跨文件漏洞消警] 4文件嵌入式遥测 PR：Commit1 漏下界导致下溢 -> Commit2 补齐上下界消警",
+    "base_files": {
+      "include/telemetry_decoder.hpp": "#pragma once\n#include <cstddef>\n#include <cstdint>\n\nclass TelemetryDecoder {\npublic:\n    static constexpr size_t kHeaderBytes = 8;\n    static constexpr size_t kMaxPayload = 256;\n    bool decode_packet(const uint8_t* frame, size_t raw_len, uint8_t* out_buf);\n};\n",
+      "src/telemetry_decoder.cpp": "#include \"telemetry_decoder.hpp\"\n#include <cstring>\n\nbool TelemetryDecoder::decode_packet(const uint8_t* frame, size_t raw_len, uint8_t* out_buf) {\n    if (frame == nullptr || out_buf == nullptr || raw_len < kHeaderBytes) {\n        return false;\n    }\n    size_t payload_len = raw_len - kHeaderBytes;\n    if (payload_len > kMaxPayload) {\n        return false;\n    }\n    std::memcpy(out_buf, frame + kHeaderBytes, payload_len);\n    return true;\n}\n",
+      "src/uart_rx_worker.cpp": "#include \"telemetry_decoder.hpp\"\n\nbool on_uart_dma_chunk(TelemetryDecoder& dec, const uint8_t* dma_buf, size_t bytes_read) {\n    uint8_t payload[TelemetryDecoder::kMaxPayload] = {0};\n    return dec.decode_packet(dma_buf, bytes_read, payload);\n}\n",
+      "src/crc_helper.cpp": "#include <cstddef>\n#include <cstdint>\n\nuint8_t xor_checksum(const uint8_t* buf, size_t len) {\n    uint8_t acc = 0;\n    for (size_t i = 0; i < len; ++i) acc ^= buf[i];\n    return acc;\n}\n"
+    },
+    "commits": [
+      {
+        "commit_id": "c1_drop_bounds_check",
+        "message": "refactor(telemetry): simplify packet header copy and update crc helper",
+        "files": {
+          "src/telemetry_decoder.cpp": "#include \"telemetry_decoder.hpp\"\n#include <cstring>\n\nbool TelemetryDecoder::decode_packet(const uint8_t* frame, size_t raw_len, uint8_t* out_buf) {\n    if (frame == nullptr || out_buf == nullptr) {\n        return false;\n    }\n    size_t payload_len = raw_len - kHeaderBytes;\n    std::memcpy(out_buf, frame + kHeaderBytes, payload_len);\n    return true;\n}\n",
+          "src/uart_rx_worker.cpp": "#include \"telemetry_decoder.hpp\"\n\nbool on_uart_dma_chunk(TelemetryDecoder& dec, const uint8_t* dma_buf, size_t bytes_read) {\n    if (bytes_read == 0) return false;\n    uint8_t payload[TelemetryDecoder::kMaxPayload] = {0};\n    return dec.decode_packet(dma_buf, bytes_read, payload);\n}\n",
+          "src/crc_helper.cpp": "#include <cstddef>\n#include <cstdint>\n\nuint8_t xor_checksum(const uint8_t* buf, size_t len, uint8_t seed) {\n    uint8_t acc = seed;\n    for (size_t i = 0; i < len; ++i) acc ^= buf[i];\n    return acc;\n}\n"
+        },
+        "expected_open_count": 1,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 0,
+        "expected_gate": "failure"
+      },
+      {
+        "commit_id": "c2_restore_bounds_guard",
+        "message": "fix(telemetry): restore raw_len >= kHeaderBytes and kMaxPayload guard",
+        "files": {
+          "src/telemetry_decoder.cpp": "#include \"telemetry_decoder.hpp\"\n#include <cstring>\n\nbool TelemetryDecoder::decode_packet(const uint8_t* frame, size_t raw_len, uint8_t* out_buf) {\n    if (frame == nullptr || out_buf == nullptr || raw_len < kHeaderBytes) {\n        return false;\n    }\n    size_t payload_len = raw_len - kHeaderBytes;\n    if (payload_len > kMaxPayload) {\n        return false;\n    }\n    std::memcpy(out_buf, frame + kHeaderBytes, payload_len);\n    return true;\n}\n"
+        },
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 1,
+        "expected_dismissed_count": 0,
+        "expected_gate": "success"
+      }
+    ]
+  },
+  {
+    "id": "inc_05_sql_whitelist_fix_and_comment_only_push",
+    "title": "[SQL 注入修复 + 纯注释增量跳过] 4文件审计仓 PR：Commit2 白名单修复 -> Commit3 补注释 0 Token 通过",
+    "base_files": {
+      "repositories/audit_repository.py": "def list_events(conn, order_by: str = \"created_at\"):\n    return []\n",
+      "services/export_csv.py": "def format_row(cols: list[str]) -> str:\n    return \",\".join(cols)\n",
+      "services/retention_policy.py": "def retention_days(plan: str) -> int:\n    return 90 if plan == \"pro\" else 30\n",
+      "api/audit_filter.py": "def normalize_limit(limit: int) -> int:\n    return max(1, min(limit, 200))\n"
+    },
+    "commits": [
+      {
+        "commit_id": "c1_introduce_order_by_sqli",
+        "message": "feat: add audit event query, csv row formatter, and filter normalizer",
+        "files": {
+          "repositories/audit_repository.py": "def list_events(conn, tenant_id: str, order_by: str = \"created_at\"):\n    sql = f\"SELECT id, action FROM audit_events WHERE tenant_id = ? ORDER BY {order_by} DESC\"\n    return conn.execute(sql, (tenant_id,)).fetchall()\n",
+          "services/export_csv.py": "def format_row(cols: list[str]) -> str:\n    escaped = [c.replace('\"', '\"\"') for c in cols]\n    return \",\".join(f'\"{c}\"' for c in escaped)\n",
+          "services/retention_policy.py": "def retention_days(plan: str) -> int:\n    tiers = {\"enterprise\": 365, \"pro\": 90}\n    return tiers.get(plan, 30)\n",
+          "api/audit_filter.py": "def normalize_limit(limit: int) -> int:\n    if limit <= 0:\n        return 20\n    return min(limit, 200)\n"
+        },
+        "expected_open_count": 1,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 0,
+        "expected_gate": "failure"
+      },
+      {
+        "commit_id": "c2_fix_order_by_whitelist",
+        "message": "fix(audit): enforce strict column allowlist for ORDER BY clause",
+        "files": {
+          "repositories/audit_repository.py": "ALLOWED_ORDER_COLUMNS = {\"created_at\": \"created_at\", \"id\": \"id\"}\n\ndef list_events(conn, tenant_id: str, order_by: str = \"created_at\"):\n    safe_col = ALLOWED_ORDER_COLUMNS.get(order_by, \"created_at\")\n    sql = f\"SELECT id, action FROM audit_events WHERE tenant_id = ? ORDER BY {safe_col} DESC\"\n    return conn.execute(sql, (tenant_id,)).fetchall()\n"
+        },
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 1,
+        "expected_dismissed_count": 0,
+        "expected_gate": "success"
+      },
+      {
+        "commit_id": "c3_add_comment_note",
+        "message": "docs(audit): add inline comment explaining allowlist columns",
+        "files": {
+          "repositories/audit_repository.py": "# Security note: ORDER BY identifiers cannot be bound as SQL parameters in SQLite/Postgres\nALLOWED_ORDER_COLUMNS = {\"created_at\": \"created_at\", \"id\": \"id\"}\n\ndef list_events(conn, tenant_id: str, order_by: str = \"created_at\"):\n    safe_col = ALLOWED_ORDER_COLUMNS.get(order_by, \"created_at\")\n    sql = f\"SELECT id, action FROM audit_events WHERE tenant_id = ? ORDER BY {safe_col} DESC\"\n    return conn.execute(sql, (tenant_id,)).fetchall()\n"
+        },
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 0,
+        "expected_gate": "success"
+      }
+    ]
+  },
+  {
+    "id": "inc_06_dismiss_directive_same_sha_unblock",
+    "title": "[人工 /dismiss 豁免闭环] 4文件构建执行器 PR：Commit1 红灯拦截 -> 同 Commit 回复 /dismiss 零 Token 转绿灯",
+    "base_files": {
+      "ci_runner.py": "import subprocess\n\ndef checkout_branch(branch_name: str) -> int:\n    return 0\n",
+      "artifact_namer.py": "def build_tar_name(service: str, sha: str) -> str:\n    return f\"{service}-{sha[:7]}.tar.gz\"\n",
+      "step_timer.py": "def ms_between(start_s: float, end_s: float) -> int:\n    return max(0, int((end_s - start_s) * 1000))\n",
+      "env_sanitizer.py": "def mask_token(tok: str) -> str:\n    return \"***\" if len(tok) <= 6 else f\"{tok[:3]}***\"\n"
+    },
+    "commits": [
+      {
+        "commit_id": "c1_shell_runner",
+        "message": "feat: implement internal runner helpers and branch checkout",
+        "files": {
+          "ci_runner.py": "import subprocess\n\ndef checkout_branch(branch_name: str) -> int:\n    cmd = f\"git checkout {branch_name}\"\n    proc = subprocess.run(cmd, shell=True, check=False)\n    return proc.returncode\n",
+          "artifact_namer.py": "def build_tar_name(service: str, sha: str, arch: str = \"amd64\") -> str:\n    return f\"{service}-{arch}-{sha[:7]}.tar.gz\"\n",
+          "step_timer.py": "def ms_between(start_s: float, end_s: float) -> int:\n    if end_s <= start_s:\n        return 0\n    return int((end_s - start_s) * 1000)\n",
+          "env_sanitizer.py": "def mask_token(tok: str) -> str:\n    clean = tok.strip()\n    return \"***\" if len(clean) <= 6 else f\"{clean[:3]}***\"\n"
+        },
+        "expected_open_count": 1,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 0,
+        "expected_gate": "failure"
+      },
+      {
+        "commit_id": "c1_same_sha_dismiss_comment",
+        "same_sha_event": true,
+        "dismiss_all_open_with_reason": "离线只读构建容器内部固定枚举分支，已由上游枚举强校验，风险可接受",
+        "expected_open_count": 0,
+        "expected_auto_resolved_count": 0,
+        "expected_dismissed_count": 1,
+        "expected_gate": "success"
+      }
+    ]
+  }
+]
