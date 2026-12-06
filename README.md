@@ -1,6 +1,8 @@
-# Code Review Agent（Data Flywheel + Org Memory + Incremental CI Gate + Dual-Hunter Mode C + Security/Cross-File Pass + Static Preflight + Multi-Lang Tree-sitter）
+# Code Review Agent
 
-面向研发效能的 AI Code Review Agent 系统（**Phase 1 ~ Phase 4 全量已完成**：风险分级路由与按 Revert 率自适应校准、确定性静态扫描前置层、L2 双异构模型并行猎杀与函数/跨文件语义聚类去重、独立安全专审与跨文件契约合成、Python/C++ Tree-sitter 大仓倒排索引、异构审验分离与按采纳率自适应调优、跨 Commit 增量审查与自动消警、GitHub PR 行内评论 + Check Run 阻断门禁、**仓库级 `REVIEW_RULES.md`/`CLAUDE.md` 就近加载、`false_positive_patterns.md` 负样本抑制、`/dismiss` & 线上 `Revert` 自动回流闭环飞轮及 4 大业务结果护栏周报看板**）。
+> **架构状态**：已确认采用 **v0.5 目标架构**（[ARCHITECTURE.md](ARCHITECTURE.md)），新路线图按 **S0–S4 上线阶段**组织（[ROADMAP.md](ROADMAP.md)）。当前 `src/` 代码为 **v0.4 实现基线**（原 Phase 1–4 现状态为“已实现，待线上验证”，历史文档存档于 [docs/archive/ARCHITECTURE_v0.4.md](docs/archive/ARCHITECTURE_v0.4.md) 与 [docs/archive/ROADMAP_v0.4.md](docs/archive/ROADMAP_v0.4.md)），以下架构图与快速运行命令对应当前可运行的 v0.4 代码。
+
+面向研发效能的 AI Code Review Agent 系统（当前 v0.4 基线已实现：风险分级路由与按 Revert 率自适应校准、确定性静态扫描前置层、L2 双异构模型并行猎杀与函数/跨文件语义聚类去重、独立安全专审与跨文件契约合成、Python/C++ Tree-sitter 大仓倒排索引、异构审验分离与按采纳率自适应调优、跨 Commit 增量审查与自动消警、GitHub PR 行内评论 + Check Run 阻断门禁、仓库级 `REVIEW_RULES.md`/`CLAUDE.md` 就近加载、`false_positive_patterns.md` 负样本抑制、`/dismiss` & 线上 `Revert` 自动回流闭环飞轮及 4 大业务结果护栏周报看板）。
 
 ## 架构概览
 
@@ -73,4 +75,4 @@ uv run python -m code_review_agent.eval.runner --llm-judge
 uv run python -m code_review_agent.eval.runner --mock
 ```
 
-> 详细系统架构见 [ARCHITECTURE.md](ARCHITECTURE.md)；校准与留出集协议详见 [eval/CALIBRATION.md](eval/CALIBRATION.md) 与 [eval/HOLDOUT_PROTOCOL.md](eval/HOLDOUT_PROTOCOL.md)。
+> 目标架构（v0.5）见 [ARCHITECTURE.md](ARCHITECTURE.md)，S0–S4 迁移路线图见 [ROADMAP.md](ROADMAP.md)；当前代码对应的 v0.4 架构存档见 [docs/archive/ARCHITECTURE_v0.4.md](docs/archive/ARCHITECTURE_v0.4.md)；校准与留出集协议详见 [eval/CALIBRATION.md](eval/CALIBRATION.md) 与 [eval/HOLDOUT_PROTOCOL.md](eval/HOLDOUT_PROTOCOL.md)。

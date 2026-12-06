@@ -1,248 +1,195 @@
-# Code Review Agent 优化演进 Roadmap
+# Code Review Agent 演进路线图（v0.5 · 按上线阶段组织）
 
-> 参考架构与工程理念：[Solving Code Review at Anthropic](https://claude.dev/blog/solving-code-review-at-anthropic/)（*How the Claude Code team does code review*）
->
-> 核心目标：将当前的「单次 PR 静态审查 Agent」演进为**风险分层、多道防线、持续增量收敛、可量化闭环**的研发效能审查系统。
-
----
-
-## 一、当前基线与演进目标
-
-### 1.1 当前系统基线（v0.1）
-依据当前 3-Way 消融评测结果（[eval/eval_report.md](eval/eval_report.md)，12 个多文件 PR）：
-- **已有优势**：具备 Hybrid LangGraph 状态机、前置 `triage_files` 过滤、Tree-sitter 跨文件引用、渐进式 Skill、Hybrid RAG 与 L1/L2 Critic 降噪，已将干净 PR 误报率从 `100.0%` 压降至 `0.0%`，总误报从 `58` 条降至 `5` 条。
-- **核心短板**：
-  1. **审验精度与上下文**：L2 Critic 仅看到截断 3000 字符的 Diff（无法查阅跨文件证据）、单次批处理弱模型且默认 Fail-open；单文件读取硬编码 `1..400` 行；未区分本次引入与历史遗留问题。
-  2. **资源与风险错配**：所有非跳过文件走同一算力预算，缺少风险分级与人工审批路由；安全审查与通用 Bug 审查混在一个 Loop 中，且缺乏 PR 级跨文件整体视图。
-  3. **持续集成闭环缺失**：GitHub Actions 每次 push 全量重跑并刷屏追加评论，无行内评论、无门禁阻断、无增量审查与自动消警。
-  4. **规模化与反馈飞轮缺失**：Tree-sitter 仅支持 Python 且全仓重复解析；无确定性静态工具前置层；无误报 Dismiss / 线上 Revert 反哺知识库与评测集的闭环。
-
-### 1.2 演进目标架构
-
-```mermaid
-flowchart TD
-    S(["START (PR / Push / Worktree)"]) --> INC["collect_diff (支持全量与 Commit 增量 Diff)"]
-    INC --> RISK["triage_and_risk_classifier (L0/L1/L2 风险分级 + CODEOWNERS + 审批建议)"]
-    RISK --> STATIC["static_preflight (可选: Ruff / Bandit / Semgrep / Cppcheck)"]
-    STATIC -. "L0/L1 单模型 · L2 双异构模型并行" .-> BH["bug_hunter (按 Hunk 动态窗口 + Skill + RAG + MCP)"]
-    STATIC -. "L1/L2 或敏感路径并行" .-> SEC["security_auditor (独立阻断式安全专审 Pass)"]
-    STATIC --> XFILE["pr_cross_file_synthesizer (PR 级跨文件契约检查 + PR Explainer)"]
-    BH --> CLUSTER["semantic_cluster_dedup (函数级结构分桶 + 跨模型语义聚类合并)"]
-    SEC --> CLUSTER
-    XFILE --> CLUSTER
-    CLUSTER --> VER["cross_model_verifier (异构审验分离 + 高危双 Critic 投票 + 辩论式 Tie-breaker)"]
-    VER --> LIFE["finding_lifecycle (跨 Commit 自动消警 + Dismiss 校验 + 轮次熔断)"]
-    LIFE --> OUT(["PR Inline Review + Summary Explainer + Check Run 门禁 + Trace/Feedback"])
-```
-
-### 1.3 分阶段路线图总览
-
-| 阶段 | 优先级 | 状态 | 主题 | 核心产出 | 预计周期 |
-| :--- | :---: | :---: | :--- | :--- | :---: |
-| **Phase 1** | **P0** | ✅ 已完成 | 精准度跃升、异构交叉验证与风险分级 | 多模型路由层、证据化异构审验（模式 A/B）、L0/L1/L2 Risk Classifier、PR Explainer、Hunk 动态上下文 | 1–2 周 |
-| **Phase 2** | **P1** | ✅ 已完成 | 多视角/双模型专审与多语言底座 | L2 双异构并行猎杀（模式 C）+ 函数级/跨文件语义聚类、独立 Security Pass、跨文件审查、静态前置层、C++ Tree-sitter + 倒排索引 | 2–3 周 |
-| **Phase 3** | **P1** | ✅ 已完成 | 持续增量审查与 CI 门禁闭环 | Inline Comments + Check Run 阻断、Commit 增量审查与自动消警、Dismiss 指令、Auto-Fix 熔断 | 2–3 周 |
-| **Phase 4** | **P2** | ✅ 已完成 | 数据飞轮与组织记忆闭环 | 仓库级 `REVIEW_RULES.md`、误报负样本抑制、Revert 漏报回溯、业务护栏观测看板 | 持续演进 |
+> **目标架构**：[ARCHITECTURE.md](ARCHITECTURE.md)（v0.5，已确认采用）
+> **组织原则**：按 [ARCHITECTURE.md §14](ARCHITECTURE.md#14-上线计划) 的上线阶段（**S0 → S4**）推进，而不是按功能模块堆叠；每个阶段的退出标准都基于**真实 PR 数据**，而非合成用例或 Mock 结果。
 
 ---
 
-## 二、分阶段详细实施计划
+## 1. v0.4 历史基线状态
+
+原 v0.4 路线图（归档见 [docs/archive/ROADMAP_v0.4.md](docs/archive/ROADMAP_v0.4.md)，原架构见 [docs/archive/ARCHITECTURE_v0.4.md](docs/archive/ARCHITECTURE_v0.4.md)）已完成代码实现与合成/Mock 验证，但尚未经过真实 PR 线上验证。按 v0.5 §16 统一更新状态如下：
+
+| 原阶段 | 原主题 | 现状态 | v0.5 处置方向 |
+| :--- | :--- | :--- | :--- |
+| **Phase 1** | 多模型路由、异构审验、风险分级、PR Explainer | 已实现，待线上验证 | 模型角色收敛为 3 个；异构降为实验项；风险分级简化为预算旋钮 |
+| **Phase 2** | 双 Hunter、安全专审、跨文件合成、静态前置、C++ | 已实现，待线上验证 | 改为全 PR 按关注点分工；第三方静态工具迁入隔离 job；双 Hunter 降为实验项 |
+| **Phase 3** | 行内评论、门禁阻断、稳定指纹、增量消警、本地 Hook | 已实现，待线上验证 | 用线程对账替代稳定指纹状态机；阻断权按证据层级逐步放开；本地 Hook 与 PR 状态解耦 |
+| **Phase 4** | 仓库规则、负样本硬抑制、自动飞轮、自适应调优 | 已实现，待线上验证 | 移除自动路由与自动调参；负样本改为人工审核指导；飞轮改为收集与提案 PR |
 
 ---
 
-### Phase 1（P0）：精准度跃升、异构交叉验证与风险分级
+## 2. 上线阶段总览（S0–S4）
 
-> **阶段目标**：直接解决当前 Precision 瓶颈（消除同源模型自证偏见与剩余 FP）、引入风险分级算力/审批路由、补齐人类审阅导读，并修复大文件截断硬伤。
-
-#### 1.1 多模型路由层与异构审-验交叉机制（模式 A + 模式 B）
-- **涉及模块**：新增 `src/code_review_agent/llm/router.py`，改造 `src/code_review_agent/agent/graph.py`、`src/code_review_agent/config.py`、`src/code_review_agent/observability/tracer.py`
-- **实现内容**：
-  1. **多 Provider `ModelRouter` 抽象与优雅降级**：
-     - 解耦当前单例 `AsyncOpenAI` 客户端，支持按角色配置不同模型家族（兼容 OpenAI-compatible / OpenRouter / LiteLLM）：`hunter_primary`、`hunter_secondary`、`critic_primary`、`critic_secondary`、`tie_breaker`；
-     - 启动时校验**审-验异构约束**（`hunter_primary.provider != critic_primary.provider`），若仅配置单一 Key 或某 Provider 超时/429 限流，则通过 `asyncio.gather(..., return_exceptions=True)` 自动优雅降级并在报告标注 `degraded_models`，不阻塞 CI。
-  2. **模式 A — 异构审-验分离（L1+ 默认开启）**：
-     - `review_file`（Hunter）使用模型 A，`verifier`（Critic）强制使用不同家族的模型 B，且仅向 Critic 传入原始 Diff、证据片段与候选结论，不透传 Hunter 的推理过程，以近似零增量成本打破同源“自证偏见”。
-  3. **扩展 Finding 结构化 Schema 与消除 Critic“盲审”**：
-     - 新增 `scope`: `"introduced"`（本次 Diff 引入/暴露） | `"pre_existing"`（历史遗留）、`tier`: `"blocking"` | `"non_blocking"` | `"nit"`、`evidence`（引用行号与 MCP 查到的调用方片段）；
-     - 将 `review_file` 探索阶段拉取的跨文件工具证据透传给 Verifier，并为 Critic 开放受限只读 MCP 核验能力（`max_verify_steps=2`）。
-  4. **模式 B — 高危告警异构仲裁面板（L1 高危项 / L2 全部）**：
-     - 对 `severity == "high"` 或 `category == "security"` 的候选告警逐条独立并发交由 `critic_primary` + `critic_secondary` 两个异构模型证伪投票：
-       - `2 keep` → 高共识放行；`2 drop` → 拦截；
-       - `1 keep / 1 drop`（分歧）→ 将双方正反理由一并交由更强的 `tie_breaker` 模型做辩论式终裁；
-     - 修复默认 Fail-open（Critic 漏输出 ID 时重试一次，仍缺失则标为 `needs_manual_check`）；L1/L2 默认折叠 `pre_existing` 与 `nit`。
-  5. **按模型真实费率与共识率观测**：
-     - 升级 `tracer.py`，将写死的单一均价替换为按 `model` 维度分别计费，并记录 `model_agreement_rate`、`tie_breaker_rate` 与 `provider_fallback_count`。
-
-#### 1.2 风险分级分类器与动态路由（Risk-Based Routing）
-- **涉及模块**：新增 `src/code_review_agent/agent/risk_classifier.py`，改造 `src/code_review_agent/agent/graph.py`、`src/code_review_agent/config.py`
-- **实现内容**：
-  1. **升级 `triage_files` 为 `triage_and_classify_risk`**：
-     - 保留现有低价值文件过滤（空 Diff、纯注释、极小 `__init__.py`）；
-     - 引入可配置的敏感路径规则（如 `auth/`, `billing/`, `security/`, `.github/workflows/`, 并发/存储核心、C++ 控制环路）与仓库 `CODEOWNERS` 解析；
-     - 结合变更规模、敏感路径命中与可选轻量语义分类，为 PR 与文件打标 `risk_tier: L0 | L1 | L2`。
-  2. **动态算力、模型组合与审批人数路由**：
-     - `L0（低风险）`：单轻量模型、`max_explore_steps=0`、不启用交叉审核；输出 `recommended_human_approvals: 0`；
-     - `L1（中风险）`：启用**模式 A**（异构审-验分离）+ 对 `high`/`security` 启用**模式 B**；输出 `recommended_human_approvals: 1`；
-     - `L2（高风险/敏感路径）`：提升探索步数（`max_explore_steps=6`）、全量启用**模式 B**（Phase 2 叠加模式 C 与安全专审）；输出 `recommended_human_approvals: 2` 及命中的 `CODEOWNERS`。
-
-#### 1.3 Diff Hunk 动态上下文窗口与 PR Explainer
-- **涉及模块**：`src/code_review_agent/agent/graph.py`、`src/code_review_agent/mcp_servers/git_server.py`、`src/code_review_agent/cli.py`
-- **实现内容**：
-  1. **修复 400 行硬编码截断**：
-     - 解析 unified diff 的 `@@ -a,b +c,d @@` hunk 行号区间，按改动窗口（如每个 hunk 上下各扩展 40 行，或直接对齐所属 AST 函数边界）精准拉取文件上下文，彻底解决大文件 400 行后丢失上下文的问题。
-  2. **新增 PR Explainer（变更导读区块）**：
-     - 复用已提取的符号与上游调用方信息，在 Markdown/JSON 报告顶部输出：
-       - **改动意图摘要**（1–3 句话说明 PR 做了什么）；
-       - **Blast Radius 影响面**（改动了哪些对外符号及关联上游模块）；
-       - **人工审批焦点清单**（提炼 1–3 个最需人类权衡的设计/边界点）。
-
-#### Phase 1 验收标准（DoD）
-- 在 `eval/runner.py` 中新增第 4 组消融变体 `hybrid_cross_model`，运行 4-Way 评测（`--llm-judge`）：
-  - 相对 `hybrid_full`（同模型），`hybrid_cross_model` 的 Precision 提升至 `≥ 85%`，F1 提升至 `≥ 90%`；
-  - Bug Recall 保持 `100%`，Clean PR FPR 保持 `0%`，多模型增量 Token 成本可控（`≤ +25%`）；
-- 单一 Provider 不可用/超时场景下，自动降级单测 100% 通过；
-- Eval 数据集新增至少 2 个大文件（>500 行）用例与 2 个 `pre_existing` 噪声陷阱用例并通过验证；
-- 报告 JSON 与 Markdown 稳定输出 `risk_tier`、`recommended_human_approvals`、`model_agreement_rate` 与 `pr_explainer`。
+| 阶段 | 状态 | 对开发者可见性 / 权限边界 | 核心目标 | 退出条件（均基于真实数据） |
+| :--- | :---: | :--- | :--- | :--- |
+| **S0 离线验证** | 🚧 进行中（下一优先） | 离线运行，不触达任何 PR | 建真实 PR 评测集；实现 v0.5 最小核心；跑完关键架构消融 | 真实 PR 集（含封存留出集）精确率与召回率达标（附置信区间）；完成 §17 #1/#2 拍板 |
+| **S1 影子运行**（2–4 周） | ⏳ 待开始 | 真实 PR 上自动运行，**不发布评论、不阻断** | 接入隔离静态扫描与风险预算；人工抽样标注摸清基线 | 噪声、p95 时延与单 PR 成本在预算内；确定 S2 指标基线与所有 TBD 阈值 |
+| **S2 建议模式** | ⏳ 待开始 | 发布行内评论与单条 Summary，**不阻断合并** | 落地线程对账、增量范围控制、`/dismiss` 与本地 Hook | 告警修复率（采纳率）、人工抽样真阳性率与开发者反馈达标 |
+| **S3 有限阻断** | ⏳ 待开始 | 仅 **T1**（可选 **T3 安全类**）阻断；配一键关闭开关 | 落地证据分级门禁、安全两人原则、未审查结论与 Fork PR 策略 | 阻断误判率低于门槛；无门禁绕过或误卡死事故 |
+| **S4 扩展** | ⏳ 待开始 | 多仓库、多语言逐步推广 | 按仓库准入扩展；评估“提案 PR”反馈回路、T2 沙箱与高保障模式 | 按仓库逐个评估达标 |
 
 ---
 
-### Phase 2（P1）：多视角/双模型专审与确定性/多语言底座
+## 3. 分阶段实施计划
 
-> **阶段目标**：明确确定性工具与 LLM 的边界，为 L2 高风险路径引入双异构模型并行猎杀与语义聚类对齐，拆出独立安全防线与跨文件全局视角，并补齐 C/C++ 与大仓性能短板。
+### S0：离线验证（当前优先）
 
-#### 2.1 L2 双异构并行猎杀（模式 C）+ 函数级语义聚类去重
-- **涉及模块**：`src/code_review_agent/agent/graph.py`、`src/code_review_agent/llm/router.py`
-- **实现内容**：
-  1. **模式 C — L2 高风险路径双模型并行猎杀（Dual-Hunter Ensemble）**：
-     - 仅对判定为 `L2` 的敏感文件（鉴权、资金、核心并发、C++ 实时控制环路、CI 权限）并发派发 `hunter_primary` 与 `hunter_secondary` 两个不同家族的模型独立审查，兼顾高危召回率与整体成本可控。
-  2. **两级跨模型去重与融合规则（替代精确坐标去重）**：
-     - **结构分桶**：复用 `code_intel` 提取的 AST 函数行号范围，将同一文件 + 同一函数内（或行号相差 `≤ 5` 行）来自不同模型的候选告警归为同一簇；
-     - **语义合并**：同簇内出现 `≥2` 条候选时，由轻量模型合并指向同一根因的告警，记录 `agreed_by: [model_a, model_b]` 并汇总证据链；
-     - **防误报爆炸决策**：两模型共同命中直接标记高共识提权；仅单模型独报的告警不直接放行也不直接丢弃，强制送入第三方异构 Critic（带只读 MCP 工具）严格复核，证据成立才放行。
+> **阶段目标**：用真实历史 PR 建立可信评测基线，只实现离线评测必需的 v0.5 最小核心，通过消融实验决定哪些组件准入，避免再次盲目堆叠功能。
 
-#### 2.2 独立安全专审 Pass 与 PR 级跨文件审查
-- **涉及模块**：`src/code_review_agent/agent/graph.py`、`skills/security_and_validation.md`
-- **实现内容**：
-  1. **独立 `security_auditor` 节点**：
-     - 对 `L2` PR 或命中安全关键词/路径（I/O、子进程、网络、鉴权、反序列化、CI Workflow）的文件，与通用 `bug_hunter` 并行执行独立的 Security Review Pass；
-     - 采用专用的攻击面思维 Prompt（关注污点源 → 汇聚点可达性、权限边界、密钥泄露与供应链风险），产出明确标记 `blocking_security=True`。
-  2. **新增 `pr_cross_file_synthesizer` 节点**：
-     - 接收全 PR 文件变更清单、接口签名 Diff 与跨文件引用摘要，专门检测单文件视角无法发现的缺陷（例如：函数签名/异常类型/返回值语义变更但调用方未适配、配置键名变更与读取代码不一致）。
+#### 3.0 前置拍板（已确定）
+- **试点目标与首发语言**：公开开源 **Python** 仓库的近期 PR（优先选取模型知识截止日期之后的 PR，按 [§12.1](ARCHITECTURE.md#121-数据集) 避免数据污染；先聚焦 Python，暂不铺多语言）。
+- **S0 基准模型配置**（固定版本用于可复现评测）：
+  - `reviewer` / `verifier`（主力强模型，默认同强模型独立验证）：`k3.1-pro`（`kimi`）；
+  - `light`（去重、摘要等轻量任务）：`deepseek-flash`（`deepseek`）；
+  - 异构验证消融对照组（验证 D4 / [§17 #1](ARCHITECTURE.md#17-待决问题)）：`verifier` 切为 `deepseek-v4-pro`（`deepseek`）。
 
-#### 2.3 Shift-Left 确定性静态扫描前置层
-- **涉及模块**：新增 `src/code_review_agent/mcp_servers/static_analysis_server.py`（或 `tools/static_preflight.py`），改造 `src/code_review_agent/agent/graph.py`
-- **实现内容**：
-  1. **接入轻量确定性扫描器**（可按环境自动探测启用，零侵入降级）：
-     - Python：`ruff`（逻辑/Lint 规则）、`bandit`（常见安全反模式）、可选 `mypy`；
-     - C/C++：`cppcheck` / `clang-tidy`；
-     - 通用：支持直接导入外部 CI 产出的 **SARIF 报告**（如 Semgrep / CodeQL）。
-  2. **分层融合策略**：
-     - 静态工具命中的高确定性规则问题直接进入 Finding 列表并去重，提示 LLM 不再重复报告低级风格/基础规则问题；
-     - 将中置信度静态告警作为线索注入 `review_file` / `security_auditor`，由 LLM 顺着跨文件调用链判断是否真可达。
+#### 3.1 构建真实 PR 数据集并跑出 v0.4 基线
+- 从真实历史提交的 `bugfix` / `revert` 回溯引入缺陷的 PR，搭配随机抽样的干净 PR（初始目标 `≥ 100` 个，可先用首批 30–50 个跑通评测与抽样裁定流程）。
+- 一次性构建并封存独立的**留出集**，制定隔离规则（编写检查清单与规则的人不接触留出集，见 [§12.1](ARCHITECTURE.md#121-数据集)）。
+- 复用现有 [runner.py](src/code_review_agent/eval/runner.py) 底座，先用**现行 v0.4 代码**在真实 PR 集上跑出基线成绩（召回、人工抽样精确率、每 PR 评论数、Token、耗时），区分管线单测（允许假模型）与效果评测（必须真实模型与真实 PR）。
 
-#### 2.4 Code-Intel MCP 多语言扩展与大仓索引加速
-- **涉及模块**：`src/code_review_agent/mcp_servers/code_intel_server.py`、`pyproject.toml`
-- **实现内容**：
-  1. **补齐 C/C++ AST 能力**：
-     - 引入 `tree-sitter-cpp`，支持 `.c/.cc/.cpp/.h/.hpp` 的类/结构体/函数符号提取、定义查找与引用检索，打通 `cpp_embedded_safety.md` Skill 的跨文件审查能力。
-  2. **仓库级符号索引缓存**：
-     - 将当前每次 `find_symbol_references` 全仓 `rglob` 重建 AST 的实现，改造为**PR 级惰性构建 + 内存倒排索引**（按文件路径 + mtime/git blob hash 缓存），并先用快速文本预筛再做 AST 精确确认，避免大仓超时。
+#### 3.2 实现 v0.5 最小可评测核心
+仅改造离线审查主链路，**暂不动 GitHub 发布、线程对账、阻断门禁与数据飞轮**：
+1. **收敛模型角色**（[router.py](src/code_review_agent/llm/router.py)、[config.py](src/code_review_agent/config.py)）：
+   - 从 6 个角色收敛为 `reviewer` / `verifier` / `light` 3 个；
+   - 默认 `reviewer` 与 `verifier` 使用同一强模型（独立上下文），保留异构配置开关用于消融。
+2. **`asyncio` 流水线骨架与新 Finding 契约**（替代 [graph.py](src/code_review_agent/agent/graph.py) 外层 LangGraph）：
+   - 按 [§4.2](ARCHITECTURE.md#42-编排方式) 定义阶段契约，实现普通 `asyncio` 编排；
+   - 按 [§7.1](ARCHITECTURE.md#71-finding候选--已验证) 落地结构化 Finding（强制包含 `evidence`、`trigger_scenario`、`verification`、`evidence_tier`）。
+3. **上下文装配**（复用 [git_server.py](src/code_review_agent/mcp_servers/git_server.py)、[code_intel_server.py](src/code_review_agent/mcp_servers/code_intel_server.py)）：
+   - 装配 PR 意图、全 PR diff、改动函数完整函数体、1 跳调用方/被调方、受信任基线仓库规则（规模小时直接放上下文）；
+   - 按 [§3.3](ARCHITECTURE.md#33-主要威胁与设计对策) 对不可信输入统一定界，并按 [§6.2](ARCHITECTURE.md#62-上下文装配) 固定 Prompt Prefix Caching 布局；
+   - 超预算时按模块分片并附 PR 级“变更签名清单”，不支持语言显式列入“未审查”清单。
+4. **全 PR 关注点审查者 + 简化去重 + 独立验证者**：
+   - 实现 4 个关注点审查者（正确性、安全、并发与资源、接口契约）以及 1 个“通用强模型 + 结构化清单”对照变体；缺证据或 `trigger_scenario` 的候选降为 T4 并记录（不静默丢弃）；
+   - 去重简化为位置/符号粗分组 + `light` 模型一次判定（改造 [semantic_dedup.py](src/code_review_agent/agent/semantic_dedup.py)）；
+   - 单个独立验证者：仅接收候选结论、`trigger_scenario`、客观证据与代码（不传审查者推理过程），尝试证伪并输出 `confirmed` / `refuted` / `uncertain` 与 T3/T4；失败/超时一律记 `uncertain`。
+5. **观测指标补齐**（[tracer.py](src/code_review_agent/observability/tracer.py)）：
+   - 记录运行覆盖率、Token/花费/耗时、被降为 T4 的候选数、验证者驳回率，并把被驳回候选写入抽样审计池。
 
-#### Phase 2 验收标准（DoD）
-- Eval 数据集扩充至 `≥ 20` 个 PR，新增隐蔽高危 L2 用例、跨文件接口破坏用例、独立安全漏洞用例及 C++ 跨文件调用陷阱用例；
-- L2 双模型并行猎杀经过函数级语义聚类去重后，重复告警率为 `0%`，高危召回率优于任一单模型且不引入误报反弹；
-- 静态前置层开启后，基础安全/语法类缺陷由确定性工具毫秒级拦截，LLM 误报率与平均 Token 消耗不升反降；
-- 1000+ 文件仓库中 `find_symbol_references` 单次 P95 耗时 `< 300ms`。
+#### 3.3 核心消融实验与拍板
+在真实 PR 数据集上多次重复运行（报告均值与置信区间，[§12.2](ARCHITECTURE.md#122-实验方法)）：
+- **D1 校验**：v0.5 全 PR 按关注点 vs v0.4 按文件派发；
+- **待决问题 #2**：4 个关注点审查者 vs 1 个通用强模型（带结构化清单）看全 PR；
+- **D4 / 待决问题 #1**：同强模型独立验证 vs 异构模型验证；
+- **成本验证**：Prompt Prefix Caching 实际命中率与成本/首字延迟收益；
+- **误杀审计**：跨关注点抽样被验证者驳回及因缺 `trigger_scenario` 降为 T4 的候选，量化错误驳回率与召回损失。
 
----
+#### S0 明确不做
+- 不改 GitHub 评论发布、线程对账、`/dismiss`、阻断 Check Run、Fork PR 触发；
+- 不接隔离静态工具 job、不做数据飞轮与负样本库、不做 T2 沙箱。
 
-### Phase 3（P1）：持续增量审查与 CI 门禁闭环
-
-> **阶段目标**：将审查从“PR 末期一次性静态报告”升级为“开发期 + PR 持续增量收敛、自动消警、可阻断合并”的工程流水线。
-
-#### 3.1 GitHub PR 深度集成与阻断式门禁
-- **涉及模块**：新增 `src/code_review_agent/integrations/github_pr.py`，改造 `.github/workflows/ai-code-review.yml`、`src/code_review_agent/cli.py`
-- **实现内容**：
-  1. **精准行内评论 + 单条滚动 Summary**：
-     - 替换当前的 `issues.createComment`，改用 GitHub Pull Request Review API 将每条 Verified Finding 精准挂载到对应文件与 Diff 行号；
-     - 使用隐藏锚点标记（如 `<!-- code-review-agent-summary -->`）就地更新同一条 PR 顶部 Summary Comment（含风险等级、审批建议与 PR Explainer），彻底杜绝多次 push 刷屏。
-  2. **Check Run 阻断门禁与风险打标**：
-     - CLI 新增 `--fail-on blocking|security|none` 参数：存在未解决的阻断级告警时返回非零退出码，阻断 PR Merge；
-     - 根据 `risk_tier` 自动为 PR 添加 Label（`risk:low` / `risk:medium` / `risk:high`），命中 `L2` 时自动触发 `CODEOWNERS` Review 请求。
-
-#### 3.2 Commit 绑定、增量审查与 Finding 自动生命周期管理
-- **涉及模块**：`src/code_review_agent/cli.py`、`src/code_review_agent/agent/graph.py`、`src/code_review_agent/integrations/github_pr.py`
-- **实现内容**：
-  1. **状态持久化与 Finding 指纹**：
-     - 为每条告警生成稳定指纹 `finding_id = hash(file + symbol + category + normalized_root_cause)`；
-     - 在 PR Summary 隐藏元数据块或 CI Artifact 中记录 `last_reviewed_sha` 与当前 `open_findings`。
-  2. **增量 Diff 审查 + 自动消警（Auto-Resolve）**：
-     - 首次 PR 打开审全量 `base..head`；后续 `synchronize` push 仅对 `last_reviewed_sha..new_head` 增量审查；
-     - 对上一轮遗留的 `open_findings` 执行轻量复核：若新提交已修复该问题，自动将对应 Review Thread 标记为 Resolved 并更新 Check Run 为绿灯。
-  3. **人工误报 Dismiss 机制**：
-     - 支持开发者在告警 Thread 回复 `/dismiss <原因>` 解除该条阻断，并记录 Dismiss 元数据供 Phase 4 反馈飞轮使用。
-
-#### 3.3 开发期 Shift-Left 接入与 Auto-Fix 轮次熔断
-- **涉及模块**：`src/code_review_agent/cli.py`、新增 `scripts/install-hooks.sh`（或 `.pre-commit-hooks.yaml`）
-- **实现内容**：
-  1. **开发期无缝自检**：
-     - 封装 `--base WORKTREE` 模式为 `pre-commit` / `pre-push` hook 及 Claude Code / IDE Hook 命令，实现写完代码先由 Fresh Context 审查再提 PR。
-  2. **Auto-Fix 熔断护栏（防 Runaway Loop）**：
-     - 预留自动化修复循环接入点时，强制在配置与状态机中内置 `MAX_REVIEW_FIX_ROUNDS = 3`（借鉴 Anthropic 一夜 50+ 轮失控的教训），超限立即中止自动修复并转交人工重构思路。
-
-#### Phase 3 验收标准（DoD）
-- 在真实 GitHub 仓库 PR 上完成端到端演练：
-  1. 首次提交有高危 Bug → 行内精准评论 + Check Run 红灯阻断；
-  2. 第二次提交修复该 Bug → 仅跑增量审查、自动消警旧评论、Check Run 转绿灯，且 PR 顶部仅保留 1 条最新 Summary；
-  3. 模拟误报回复 `/dismiss` → 解除阻断并记录原因；
-- 增量 push 审查的平均 Token 消耗相比全量重跑下降 `≥ 60%`。
+#### S0 退出条件
+- 在真实 PR 开发集与**首次启用的留出集**上，精确率与召回率达到约定门槛（附置信区间）；
+- 完成“多关注点 vs 单通用审查者”与“同模型 vs 异构验证”的书面拍板，确定 S1 默认配置。
 
 ---
 
-### Phase 4（P2）：数据飞轮、组织记忆与真实护栏观测体系
+### S1：影子运行（2–4 周，不发布评论）
 
-> **阶段目标**：让系统具备“越用越准”的长期演进能力，并将评估视角从单纯离线跑分升级为线上真实研发护栏指标。
+> **阶段目标**：接入真实 PR 流量但保持对开发者零打扰，跑通安全隔离边界与预算降级，通过人工抽样获得真实环境的精确、召回、噪声和成本基线。
 
-#### 4.1 仓库级审查规范与误报负样本抑制
-- **涉及模块**：`src/code_review_agent/skills/loader.py`、`src/code_review_agent/rag/knowledge_base.py`
-- **实现内容**：
-  1. **自动发现仓库级 `REVIEW_RULES.md` / `CLAUDE.md`**：
-     - 支持按目录层级就近加载目标仓库自带的审查约定与架构约束，无需修改 Agent 代码即可适配不同业务仓。
-  2. **负样本/误报抑制库（Negative Examples）**：
-     - 在 `knowledge_base/` 新增 `false_positive_patterns.md` 索引，将团队确认过的高频误报模式检索注入 Critic，防止同类误报反复出现。
+#### 实施内容
+1. **静态分析隔离与既有 CI SARIF 消费**（[§3.3](ARCHITECTURE.md#33-主要威胁与设计对策)、[§4.2](ARCHITECTURE.md#42-编排方式)、[§6.2](ARCHITECTURE.md#62-上下文装配)）：
+   - 审查进程内的 [static_analysis_server.py](src/code_review_agent/mcp_servers/static_analysis_server.py) 收敛为只读 artifact/SARIF 与运行内置无插件规则；
+   - 所有第三方静态工具（ruff / mypy / bandit / cppcheck / clang-tidy 等）统一迁至不持有模型 Key 与写权限 `GITHUB_TOKEN` 的独立隔离 job；
+   - 优先消费仓库既有 CI 产出的 SARIF，严格校验产出 run 的 `head_sha`（区分 merge commit SHA），仅白名单高精度规则进入 T1 候选。
+2. **风险预算与覆盖记录**（改造 [risk_classifier.py](src/code_review_agent/agent/risk_classifier.py)）：
+   - 改为初始预算旋钮（低/中/高）+ 按改动信号启用关注点（正确性常开，召回优先）+ 审查中动态升级；按路径段/glob 匹配；与审批人数彻底解耦；
+   - 记录已审/未审区域与覆盖欠账（[§7.3](ARCHITECTURE.md#73-运行记录)），实现超预算按顺序降级并在摘要标注实际覆盖范围。
+3. **CI 影子挂载与安全运行边界**（改造 `.github/workflows/ai-code-review.yml`）：
+   - Agent 始终从受信任 ref 运行；规则文件与 workflow 受 CODEOWNERS 保护；
+   - 同一 PR 审查串行；缺凭证、超时、模型失败均显式输出“未审查/部分审查”，禁止任何 Mock 结果（[§9](ARCHITECTURE.md#9-失败处理与降级)）；
+   - 将运行记录与候选输出写入 artifact/内部日志，**不向 PR 发表评论或影响合并**。
+4. **人工抽样标注与基线校准**（[§13](ARCHITECTURE.md#13-指标slo-与预算)）：
+   - 持续 2–4 周收集真实 PR 影子结果，人工抽样裁定真阳性率、已放行 PR 漏报率、跳过关注点导致的漏报率；
+   - 基于真实数据敲定 [ARCHITECTURE.md](ARCHITECTURE.md) 中全部 `TBD` 参数：单 PR p95 时延、单 PR 成本预算、评论上限（初始建议 5–8）、精确率/召回率与 S2/S3 退出门槛。
 
-#### 4.2 Dismiss 误报 & 线上 Revert 自动回流管线
-- **涉及模块**：新增 `src/code_review_agent/feedback/`、`eval/dataset.json`
-- **实现内容**：
-  1. **Dismiss 反馈入库**：定期拉取被 `/dismiss` 的告警及开发者理由，经审核后自动生成 `false_positive_patterns.md` 规则及 `eval/dataset.json` 的新 Trap 用例。
-  2. **Revert 漏报回溯脚本**：扫描仓库近期 `Revert "..."` 提交，定位被回滚的原 PR，由分析 Agent 总结漏检根因并产出候选条目，补充进 `knowledge_base/historical_bugs.md` 或对应领域 Skill。
-
-#### 4.3 业务护栏可观测性指标扩展
-- **涉及模块**：`src/code_review_agent/observability/tracer.py`
-- **实现内容**：
-  - 在现有工程指标（耗时、Token、成本、JSON 解析错误、MCP 缓存命中率）基础上，新增并聚合 4 个面向业务结果的护栏指标：
-    - `finding_acceptance_rate`（告警被代码提交实际修复的比例）；
-    - `fp_dismiss_rate`（告警被开发者标记误报的比例）；
-    - `auto_resolved_rate`（增量提交自动消警比例）；
-    - `escaped_revert_rate`（审查放行后仍导致 Revert 的 PR 比例）。
-
-#### Phase 4 验收标准（DoD）
-- 跑通「线上 Dismiss / Revert 采集 → 知识库与 Eval 集增量更新 → 4-Way 回归评测验证 → 发版」完整闭环；
-- Tracer/Langfuse 或周报脚本可输出核心业务护栏指标趋势。
+#### S1 退出条件
+- 连续 2–4 周影子运行稳定，噪声、p95 时延与单 PR 成本（按每次 push 全 PR diff 前缀计费）落入校准后预算；
+- 所有 `TBD` 指标基线与门槛已定稿；隔离静态扫描链路无凭证泄露风险。
 
 ---
 
-## 三、关键模块改动地图
+### S2：建议模式（发布评论，不阻断）
 
-| 模块路径 | Phase 1 | Phase 2 | Phase 3 | Phase 4 |
-| :--- | :---: | :---: | :---: | :---: |
-| `src/code_review_agent/llm/router.py` *(新增)* | 多 Provider 路由、异构校验、超时/限流优雅降级 | 支持 L2 双 Hunter 并发派发 | 增量复核轻量模型路由 | 按模型采纳率动态调优组合 |
-| `src/code_review_agent/agent/graph.py` | 异构审验分离、高危双 Critic + Tie-breaker、动态 Hunk、PR Explainer | L2 双模型猎杀 + 函数级语义聚类、独立 Security Pass、跨文件节点、静态前置 | 增量 Diff 状态、自动消警与熔断 | 负样本注入 |
-| `src/code_review_agent/agent/risk_classifier.py` *(新增)* | L0/L1/L2 风险分级、CODEOWNERS、审批与模型路由 | — | 联动 PR Label / Review 请求 | 阈值按 Revert 率校准 |
-| `src/code_review_agent/mcp_servers/code_intel_server.py` | — | C++ Tree-sitter + 符号索引缓存 | — | — |
-| `src/code_review_agent/mcp_servers/static_analysis_server.py` *(新增)* | — | Ruff / Bandit / Cppcheck / SARIF | — | — |
-| `src/code_review_agent/integrations/github_pr.py` *(新增)* | — | — | Inline Comments、Check Run、Dismiss/Resolve | 采集终态反馈 |
-| `.github/workflows/ai-code-review.yml` | 输出风险与 Explainer | 接入静态扫描产物 | 门禁阻断 + 增量状态持久化 | — |
-| `src/code_review_agent/rag/` & `skills/` | — | 安全专审规则强化 | — | 仓库 `REVIEW_RULES.md` + 负样本抑制 |
-| `src/code_review_agent/observability/tracer.py` | 按模型真实计费、共识率/分歧率/降级统计 | 记录静态工具拦截率 | 记录增量省 Token 比例 | 采纳率 / 误报率 / Revert 率指标 |
-| `eval/dataset.json` & `runner.py` | 新增 `hybrid_cross_model` 4-Way 评测、大文件与 `pre_existing` 用例 | 新增 L2 隐蔽 Bug、跨文件契约与 C++ 用例 | 新增多 Commit 增量消警评测 | 线上真实 Badcase 持续回流 |
+> **阶段目标**：开始面向开发者发布审查意见，用线程对账替代旧版指纹状态机，验证真实研发工作流下的体验与采纳率。
+
+#### 实施内容
+1. **GitHub 行内评论与单条 Summary**（改造 [github_pr.py](src/code_review_agent/integrations/github_pr.py)）：
+   - 实施评论上限（按“层级 → 严重度 → 置信度”排序，其余入 Summary 折叠区）；
+   - 锚点优先挂 diff hunk 变更行，未改动调用方作为正文代码链接，挂不上时降级到 Summary；
+   - 在 bot 评论正文写入 finding 快照（[§7.2](ARCHITECTURE.md#72-线程记录)），Check Run 固定不阻断，只展示摘要与覆盖状态。
+2. **线程对账替代稳定指纹**（下线 [lifecycle.py](src/code_review_agent/agent/lifecycle.py) 指纹状态机，[§6.8](ARCHITECTURE.md#68-线程对账)、[§8](ARCHITECTURE.md#8-状态与持久化)）：
+   - 以 GitHub 评论线程作为唯一身份和状态，不另建阻断账本；缓存（`last_reviewed_sha`、覆盖记录/欠账）放 Check Run `output` 或 CI artifact，丢失安全回退全量重审；
+   - `synchronize` push 保留全 PR diff 基座并高亮新增变更，仅对本次影响区（含未覆盖欠账区）发布新行内评论，已审区域新冒出的非 T1/非安全阻断项折叠入 Summary；
+   - 分级对账模型：普通线程由 `light` 对账，T1 只能由确定性重跑关闭，T3 阻断级/安全类由 `verifier` 复核；
+   - 人工关闭的线程不重开、不再对账，在 Summary 留痕；发布前与未解决/人工关闭/已豁免线程去重。
+3. **结构化 `/dismiss` 指令**（[§6.1](ARCHITECTURE.md#61-触发与模式)、[§11.1](ARCHITECTURE.md#111-信号)）：
+   - 评论指令独立于审查队列运行，支持结构化理由（误报 / 接受风险 / 延期修复 / 其他）+ 自由文本，只更新线程与重算 Check。
+4. **开发期本地接入**（改造 [cli.py](src/code_review_agent/cli.py)、[scripts/install-hooks.sh](scripts/install-hooks.sh)、[.pre-commit-hooks.yaml](.pre-commit-hooks.yaml)）：
+   - `pre-commit` 只跑秒级确定性检查；`pre-push` 默认只提示不阻断；
+   - Claude Code Stop hook 与 PR 线程解耦，仅保留按 `session_id` 存放的本地会话级临时状态用于 `MAX_REVIEW_FIX_ROUNDS = 3` 轮次熔断（[§6.9](ARCHITECTURE.md#69-开发期接入)）。
+
+#### S2 退出条件
+- 告警被代码提交实际修复的比例（采纳率）、人工抽样真阳性率及开发者满意度反馈达到 S1 设定的目标值；
+- 多 commit 演进用例与线上观测中，误消警率、重复评论率处于可接受区间。
+
+---
+
+### S3：有限阻断（按证据层级授权门禁）
+
+> **阶段目标**：仅对高确定性证据授予合并阻断权，补齐门禁完整性与防误卡死机制，保留人工最终裁决与一键逃生通道。
+
+#### 实施内容
+1. **证据分级阻断与一键开关**（[§6.7](ARCHITECTURE.md#67-证据分级与发布策略)）：
+   - Check 状态每次从 GitHub 线程现状重算（不依赖缓存）：默认仅 **T1**（白名单高精度规则 + 既有 CI SARIF）可阻断，仓库可按需配置将 **T3 安全类** 加入阻断；
+   - 开启 T1 阻断的仓库在 SARIF 到达前 Check 保持 `in_progress`，由 `workflow_run` 完成事件触发无 LLM 的 T1 补评，超时/失败按“部分未审查”处理；
+   - 阻断项不受评论上限限制，行内挂不上时改用文件级评论（保证有线程）；
+   - 提供仓库级**一键关闭阻断开关**，并建议关闭 Branch Protection 的“合并前必须解决所有对话”。
+2. **阻断级安全问题两人原则**（[§3.3](ARCHITECTURE.md#33-主要威胁与设计对策)、[§6.8](ARCHITECTURE.md#68-线程对账)）：
+   - 通过线程 `resolvedBy` 识别作者自行关闭：不重开线程，Summary 标出并请求安全 CODEOWNERS，Check 保持 `failure`，直到非作者有权限成员确认或对账确认修复；
+   - `/dismiss` 校验操作人具备仓库 `write`/`maintain` 权限或属于安全 CODEOWNERS（不仅校验 `commenter != author`）。
+3. **未审查结论策略与 Fork PR 审查定型**（[§6.7](ARCHITECTURE.md#67-证据分级与发布策略)、[§17 #3](ARCHITECTURE.md#17-待决问题)）：
+   - 普通仓库未审查输出 `neutral`；高安全仓库实测 `action_required` / `failure` 在 Branch Protection 下的阻断与授权放行流程；
+   - 落地 Fork PR 维护者加标签触发审查，并落实审查工具仅可读仓库目录内文件的隔离约束。
+
+#### S3 退出条件
+- 阻断误判率低于 S1/S2 设定的门槛；
+- 门禁一键关闭、SARIF 补评、两人原则与 Fork PR 流程均通过真实仓库演练。
+
+---
+
+### S4：扩展与按需演进
+
+> **阶段目标**：在单一试点仓库验证闭环并稳定运行后，按证据和业务诉求逐步横向扩展与引入重型能力。
+
+#### 实施内容
+1. **多仓库与多语言扩展**：按仓库逐个走轻量化 S1→S2→S3 评估准入，按实际需求排定新增语言优先级（[§17 #5](ARCHITECTURE.md#17-待决问题)）。
+2. **组织记忆与“只收集 + 提案 PR”学习回路**（改造 [feedback/](src/code_review_agent/feedback/)、[rag/knowledge_base.py](src/code_review_agent/rag/knowledge_base.py)）：
+   - 团队知识规模超阈值后再引入检索，否则直接放入上下文（[§10](ARCHITECTURE.md#10-组织记忆)）；
+   - 负样本仅通过人工审核的 PR 进入，必须限定作用域并设过期/复审日期，只作为验证者参考指导，且不适用于 T1/T2 与阻断级安全类；
+   - 收集线程结局、`/dismiss` 理由与人工归因后的 revert/事故，只产出供人审核的提案 PR（负样本、检查清单、规则建议、新评测用例）；明确**不做自动路由调参、不做自动阈值调整、不直写评测集/留出集**（[§11.4](ARCHITECTURE.md#114-明确不做的事)）。
+3. **高成本/高保障能力按需评估**（均不阻塞 S0–S3）：
+   - **T2 可执行证据沙箱**（[§17 #4](ARCHITECTURE.md#17-待决问题)）：评估安全隔离、依赖复现与成本；
+   - **高保障独立 GitHub App 模式**（[§17 #7](ARCHITECTURE.md#17-待决问题)）：仅在确有强合规审计诉求时评估；
+   - **A/B 分流模型路由实验**（[§11.4](ARCHITECTURE.md#114-明确不做的事)）：具备随机分流能力后再评估模型对比。
+
+---
+
+## 4. v0.4 → v0.5 模块迁移阶段映射
+
+| 模块 | S0 离线验证 | S1 影子运行 | S2 建议模式 | S3 有限阻断 | S4 扩展 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `eval/` 与 `src/.../eval/runner.py` | 建真实 PR 集 + 封存留出集 + 跑 v0.4 基线与消融 | 影子抽样标注脚本 | 线上采纳率追踪 | 阻断误判率追踪 | 提案 PR 补充开发集 |
+| `src/.../llm/router.py` & `config.py` | 收敛为 3 角色，移除自适应路由 | 接入预算上限与失败降级 | 保持 | 保持 | 有 A/B 分流后再评估路由实验 |
+| `src/.../agent/graph.py` | 替换为 `asyncio` 流水线 + 全 PR 关注点审查 + 单独立验证 | 接入动态升级与覆盖记录 | 接入增量影响区与线程对账 | 保持 | 保持 |
+| `src/.../agent/semantic_dedup.py` | 简化为粗分组 + `light` 一次判定 | 保持 | 保持 | 保持 | 保持 |
+| `src/.../agent/risk_classifier.py` | S0 暂用固定预算跑对照 | 简化为预算旋钮 + 路径段匹配 + 关注点信号 | 保持 | 保持 | 保持 |
+| `src/.../mcp_servers/static_analysis_server.py` | S0 暂不依赖第三方静态工具 | 收敛为只读 artifact/SARIF + 无插件内置规则；第三方工具迁隔离 job | 保持 | T1 白名单 + SARIF 补评阻断 | 扩展新语言规则 |
+| `src/.../mcp_servers/git_server.py` & `code_intel_server.py` | 直接复用（全 PR 上下文与 1 跳调用链） | 保持 | 保持 | 增加仓库目录只读路径限制 | 按需扩语言 |
+| `src/.../agent/lifecycle.py` | 不动 | 不动 | 下线指纹状态机，替换为线程对账 | 保持 | 保持 |
+| `src/.../integrations/github_pr.py` | 不动 | 只读写运行摘要/状态（不发评论） | 行内评论、单条 Summary、finding 快照、线程对账、`/dismiss` | 重算 Check、两人原则、未审查结论、Fork PR 标签触发 | 保持 |
+| `src/.../observability/tracer.py` | 补覆盖率、预算/成本、T4 降级与驳回率 | 补跳过关注点漏报、覆盖欠账观测 | 补采纳率、人工关闭留痕观测 | 补作者自关与阻断误判观测 | 保持 |
+| `src/.../skills/` & `src/.../rag/` | 规则小规模直接入上下文；清单按关注点组织 | 仅从受信任基线读取 | 保持 | 保持 | 超阈值再启检索；人工审核负样本指导 |
+| `src/.../feedback/` | 不动（关闭自动飞轮） | 不动 | 采集线程结局与 `/dismiss` 信号 | 保持 | 改造为“只收集 + 提案 PR” |

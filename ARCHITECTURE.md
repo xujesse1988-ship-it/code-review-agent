@@ -1,696 +1,540 @@
-# Code Review Agent 系统架构设计文档（Architecture）
+# Code Review Agent 架构设计 v0.5
 
-> **适用版本**：v0.4（已完成 [ROADMAP.md](ROADMAP.md) **v0.1 基线 + Phase 1 + Phase 2 + Phase 3 + Phase 4 全量路线图**）  
-> **核心技术栈**：Python 3.12 · LangGraph (`StateGraph` + `Send` + `MemorySaver`) · MCP (`stdio`) · Tree-sitter (`python` / `cpp`) · Ruff / Bandit / Cppcheck / Clang-Tidy / SARIF v2.1.0 · GitHub REST v3 & GraphQL v4 · Hybrid RAG (正/负样本双索引 BM25 + 256d 哈希向量 + RRF)  
-> **源码规模**：核心实现约 `17,100+` 行（`src/code_review_agent/`）+ `52` 项自动化单元与端到端闭环测试 + `24` PR 开发评测集、`6` PR 多 Commit 增量评测集 & `15` PR 哈希锁定留出集
-
----
-
-## 1. 系统概述与核心设计原则
-
-### 1.1 架构演进背景
-
-在早期最小原型验证中，项目对比了两种主流 Agent 范式：
-- **纯自主 ReAct Loop**：模型自行决定读取与检索顺序，灵活性高，但在多文件 PR 场景下存在串行延迟高、容易漏看文件、Token 不可控以及风格类噪声偏多的问题。
-- **纯固定工作流状态机**：并发与质量门控可控，但缺乏对未知深层调用链的按需追查能力。
-
-基于此，本系统采用 **「外层确定性图编排 + 内层受限自主探索 + 多模型异构交叉证伪 + 跨 Commit 增量生命周期 + 闭环数据飞轮」的 Hybrid Agent 架构**，从「单次 PR 静态审查器」演进为**风险分层、多道防线、持续增量收敛、组织记忆可演进、业务结果可量化**的研发效能审查系统。
-
-### 1.2 七大核心设计原则
-
-1. **外层确定性编排 + 内层受限探索**：由 LangGraph 10 节点状态机显式编排增量 Diff 采集、风险分级、静态扫描、并发扇出、跨文件合成、语义聚类、交叉审验、生命周期收敛与 PR 导读；仅在单文件审查和证据截断的 Critic 核验中，开放受步数与 Doom Loop Guard 约束的只读 MCP Tool Loop。
-2. **Shift-Left 确定性边界分离**：将 100% 确定性的语法、未定义符号、高危反序列化、危险 C API 与外部 SARIF Error 交给静态扫描前置层毫秒级直通拦截，并告知 LLM 勿重复报告；将需结合跨文件上下文判断可达性的静态问题作为线索（Clues）注入 LLM 深审。
-3. **风险分级驱动动态算力与审批路由**：依据敏感路径、高危 Diff 信号、改动规模、`CODEOWNERS`、仓库规范敏感路径以及历史逃逸 Revert 校准策略，将 PR 及单文件划分为 `L0 / L1 / L2`，动态调节探索步数、单/双猎手并发、单/双 Critic 审验模式、GitHub PR 标签及建议人工审批人数。
-4. **异构审-验分离与信息屏障**：通过 6 角色多 Provider 路由将 Hunter、Critic、Tie-Breaker 与增量复核器解耦到不同模型家族；Critic 仅接收客观代码 Diff、Hunk、AST 引用、候选结论及负样本约束，**绝不接收 Hunter 的推理思维链**，消除同源“自证偏见”。
-5. **跨 Commit 增量收敛与不可绕过门禁**：以 AST 符号 + 概念根因稳定指纹追踪 Finding 全生命周期，增量 Push 仅扫 `last_reviewed_sha..head` 并对遗留告警自动消警或零 Token 延续，配合 Check Run 阻断、`MAX_REVIEW_FIX_ROUNDS = 3` 自动修复熔断与防作者自审安全漏洞机制，实现“越修越干净”而非重复刷屏。
-6. **受信任基线的组织记忆与可验证数据飞轮**：仓库级 `REVIEW_RULES.md`/`CLAUDE.md` 与 `.code-review/false_positive_patterns.md` 在 PR 审查中强制从受信任 `pr_base_ref` 读取（杜绝 PR 规则投毒）；线上 `/dismiss` 误报与 Git `Revert` 漏报经审核复盘回流知识库与开发集，发版前强制过回归评测红线，不达标则原子回滚。
-7. **Fail-Closed 容错与优雅降级**：任何单一文件失败、静态工具缺失、外部 Provider 超时/429、Fork PR 权限受限或 Critic 漏输出 ID，均不阻断整次流水线，也不会静默放行未核验告警（Fail-open），而是按降级链切换或显式标记 `needs_manual_check` 供人工复核。
-
-### 1.3 总体分层架构
-
-```mermaid
-flowchart TD
-    subgraph Entry["接入、触发与开发期 Shift-Left 层"]
-        CLI["cli.py (CLI / Hook 预设 / 报告渲染 / 终态反馈采集)"]
-        CFG["config.py (Settings / 特性开关 / 6 角色模型 / MAX_REVIEW_FIX_ROUNDS=3)"]
-        CI[".github/workflows/ai-code-review.yml (ai-review / collect-pr-feedback / data-flywheel)"]
-        HOOKS["scripts/install-hooks.sh & .pre-commit-hooks.yaml (pre-commit / pre-push / Claude Code Stop Hook)"]
-    end
-
-    subgraph Orchestration["核心编排层 (LangGraph 10 节点 StateGraph + MemorySaver)"]
-        G["agent/graph.py (10 节点状态机 + Send 并发扇出 + Hybrid Tool Loop)"]
-        RC["agent/risk_classifier.py (L0/L1/L2 分级 + CODEOWNERS + Revert 阈值校准)"]
-        SD["agent/semantic_dedup.py (AST 函数级 + 跨文件调用边两级语义聚类)"]
-        LC["agent/lifecycle.py (稳定指纹 / 跨 Commit 消警 / /dismiss / Gate / 熔断)"]
-        EX["agent/explainer.py (PR 改动意图 + Blast Radius + 审批焦点)"]
-    end
-
-    subgraph IntegrationFlywheel["外部集成与 Phase 4 闭环数据飞轮层"]
-        GH["integrations/github_pr.py (REST v3 & GraphQL v4: 行内评论 / Summary / 消警 / Check Run / 终态采集)"]
-        FB["feedback/ (dismiss_ingestor + revert_analyzer + flywheel 回归门禁与原子回滚)"]
-    end
-
-    subgraph ModelObs["异构模型路由与可观测层"]
-        RT["llm/router.py (ModelRouter: 6 角色路由 / 异构校验 / 采纳率自适应晋升 / 故障转移)"]
-        TR["observability/tracer.py (ReviewTracer: 按模型计费 / 增量省流 / 4 大业务护栏周报 / Langfuse)"]
-    end
-
-    subgraph ContextLayer["组织记忆、领域知识与工具协议层"]
-        SK["skills/loader.py (Progressive Skills + 受信任 base_ref 仓库级 REVIEW_RULES.md/CLAUDE.md)"]
-        KB["rag/knowledge_base.py (正/负样本双索引 Hybrid RAG: BM25 + 256d 哈希向量 + RRF + guard_signals)"]
-        HUB["agent/mcp_bridge.py (MCPToolHub: stdio / Single-Flight 缓存 / 沙箱路径注入)"]
-    end
-
-    subgraph MCPServers["三大独立 MCP Server 子进程"]
-        GIT["mcp_servers/git_server.py (8 工具: Diff / STAGED / Hunk 窗口 / 祖先校验 / 状态变更)"]
-        INTEL["mcp_servers/code_intel_server.py (Python+C++ Tree-sitter + 内存倒排索引)"]
-        STAT["mcp_servers/static_analysis_server.py (Python AST / Ruff / Bandit / Mypy / Cppcheck / Clang-Tidy / SARIF)"]
-    end
-
-    CI --> CLI
-    CI --> FB
-    HOOKS --> CLI
-    CLI --> CFG
-    CLI --> G
-    CLI --> GH
-    G --> RC
-    G --> SD
-    G --> LC
-    G --> EX
-    G --> RT
-    G --> TR
-    G --> SK
-    G --> KB
-    G --> HUB
-    HUB --> GIT
-    HUB --> INTEL
-    HUB --> STAT
-    GH -. "pr_outcomes / dismissed_findings" .-> FB
-    FB -. "更新知识库 / Eval / model_performance / revert_calibration" .-> KB
-    FB -. "自适应模型晋升" .-> RT
-    FB -. "热点目录晋升 L2 & 阈值收紧" .-> RC
-    FB --> TR
-```
+> **状态**：已确认采用（目标架构）。当前仓库代码仍为 v0.4 基线（原架构存档见 [docs/archive/ARCHITECTURE_v0.4.md](docs/archive/ARCHITECTURE_v0.4.md)），迁移与上线按 [ROADMAP.md](ROADMAP.md) 的 S0–S4 阶段推进。
+> **依据**：对 v0.4 的设计评审。重新审视了六个关键决策：审查单元、阻断策略、告警身份、模型策略、风险分级、数据飞轮。
+> **约定**：标「TBD」的数值待定；标「初始建议」的数值只是起点，需在 S0 离线评测与 S1 影子运行阶段用真实数据校准。
 
 ---
 
-## 2. 目录结构与模块全景
+## 0. 与 v0.4 的主要差异（一页摘要）
 
-```text
-code-review-agent/
-├── .env.example                                  # 6 角色多 Provider 模型、Phase 1-4 特性开关与观测配置模板
-├── .pre-commit-hooks.yaml                        # pre-commit (STAGED) & pre-push (增量) 标准 Hook 清单
-├── .github/workflows/ai-code-review.yml          # 三 Job 流水线：ai-review / collect-pr-feedback / data-flywheel
-├── pyproject.toml                                # 依赖声明与 console_scripts 入口 `code-review-agent`
-├── scripts/
-│   └── install-hooks.sh                          # 一键安装 pre-commit / pre-push / Claude Code Stop Hook 模板
-├── skills/                                       # 渐进式领域审查 Skill（YAML Frontmatter + Checklist）
-│   ├── concurrency_safety.md                     # 并发竞态、锁粒度、事件循环阻塞
-│   ├── security_and_validation.md                # 污点追踪、注入、反序列化、鉴权、CI 供应链、下溢
-│   ├── reliability_and_io.md                     # 超时控制、异常吞吐、TCP 流式读取、资源泄漏
-│   └── cpp_embedded_safety.md                    # C++ 内存安全、高频控制环路禁忌、传感器容错
-├── knowledge_base/                               # 正/负样本双索引 Hybrid RAG 组织记忆库
-│   ├── backend_standards.md                      # 正样本：金额/并发/网络/异常/输入安全规范
-│   ├── historical_bugs.md                        # 正样本：P0/P1 历史线上故障案例（含 Revert 回溯沉淀）
-│   └── false_positive_patterns.md                # 负样本：高频误报模式 FP-001~005（含 cra-fp-meta 守护信号）
-├── src/code_review_agent/
-│   ├── cli.py                           (827 行) # CLI 入口、Hook 预设、GitHub 闭环联动、反馈采集与周报生成
-│   ├── config.py                        (213 行) # 6 角色 RoleModelSpec、Settings、29 类默认敏感路径与熔断常量
-│   ├── llm/
-│   │   └── router.py                    (742 行) # ModelRouter：6 角色路由、异构校验、采纳率自适应调优、降级链
-│   ├── agent/
-│   │   ├── graph.py                    (3946 行) # 10 节点 LangGraph 状态机、双猎手、安全/跨文件、审验与生命周期
-│   │   ├── lifecycle.py                (1134 行) # 稳定指纹、行号平移、增量三通道消警、/dismiss、Gate 与熔断器
-│   │   ├── risk_classifier.py           (646 行) # 低价值过滤、CODEOWNERS、L0/L1/L2 分级、标签治理与 Revert 校准
-│   │   ├── semantic_dedup.py            (624 行) # 函数/跨文件并查集分桶、21 类概念指纹、LLM 语义归并、solo_hunter
-│   │   ├── explainer.py                 (200 行) # PR 意图、Blast Radius 影响面与人工审批焦点生成
-│   │   └── mcp_bridge.py                (197 行) # MCPToolHub：子进程生命周期、Schema 脱敏、Single-Flight 缓存
-│   ├── integrations/
-│   │   └── github_pr.py                (1161 行) # GitHub REST v3 & GraphQL v4：行内评论、滚动 Summary、消警、Check Run、终态采集
-│   ├── feedback/
-│   │   ├── dismiss_ingestor.py          (479 行) # `/dismiss` 理由三分类审核、守护信号提炼、负样本与 Trap 幂等入库
-│   │   ├── revert_analyzer.py           (568 行) # Git Revert 扫描、原快照还原、LLM/确定性漏报复盘与病例/Skill 回流
-│   │   └── flywheel.py                  (355 行) # 闭环飞轮编排：采集 → 入库 → 回归门禁 → 原子回滚 / 发版清单
-│   ├── mcp_servers/
-│   │   ├── git_server.py                (332 行) # 8 个 Git 只读工具（含 STAGED、Hunk 动态窗口、祖先校验、状态变更）
-│   │   ├── code_intel_server.py         (669 行) # Python + C/C++ Tree-sitter AST + 仓库级内存倒排索引
-│   │   └── static_analysis_server.py   (1052 行) # 内置 AST/C++ 规则 + Ruff/Bandit/Mypy/Cppcheck/Clang-Tidy/SARIF
-│   ├── skills/
-│   │   └── loader.py                    (832 行) # SkillRegistry + 受信任 base_ref 仓库级 REVIEW_RULES.md/CLAUDE.md 就近发现
-│   ├── rag/
-│   │   └── knowledge_base.py            (630 行) # HybridKnowledgeBase：正/负样本双索引、RRF 融合、安全前置条件校验
-│   ├── observability/
-│   │   └── tracer.py                    (968 行) # ReviewTracer：Span/模型计费/增量省流/4 大业务护栏周报/Langfuse Score
-│   └── eval/
-│       └── runner.py                   (1463 行) # 6-Way 消融评测、Phase 3 多 Commit 增量评测、留出集锁校验、离线重打分
-├── eval/                                         # Golden(24 PR)、增量(6 PR)、Holdout(15 PR+.lock) 及 Phase 1-4 评测/看板报告
-└── tests/                                        # 7 个测试模块共 52 项单元与端到端闭环测试（含 1100+ 文件大仓性能基准）
-```
-
----
-
-## 3. 核心编排引擎：LangGraph 10 节点状态机
-
-主图在 [graph.py](src/code_review_agent/agent/graph.py) 的 `build_review_graph()` 中构建，共注册 **10 个节点**，并挂载 `MemorySaver` 检查点器。
-
-### 3.1 执行拓扑与并发数据流
-
-```mermaid
-flowchart TD
-    S(["START (PR / Push / Worktree / Staged)"]) --> N1["1. collect_diff (祖先校验: full / incremental / same_sha_recheck / force_push_fallback)"]
-    N1 --> N2["2. triage_and_classify_risk (低价值跳过 + 受信任 base_ref 仓库规则 + Revert 校准 + L0/L1/L2)"]
-    N2 --> N3["3. static_preflight (内置 AST / Ruff / Bandit / Cppcheck / SARIF 分层融合)"]
-
-    N3 -- "无可审文件 / same_sha_recheck" --> N6
-    N3 -- "fan_out_files: Send 并行扇出" --> N4A["4a. review_file (动态 Hunk + 仓库规范 + 正向 RAG + L2 Mode C 双猎手 + MCP Loop)"]
-    N3 -- "L2 或敏感攻击面并行派发" --> N4B["4b. security_auditor (独立污点追踪安全专审, blocking_security=True)"]
-
-    N4A --> N5["5. pr_cross_file_synthesizer (PR 级跨文件签名/返回值/长度契约检查)"]
-    N4B --> N5
-    N5 --> N6["6. semantic_cluster_dedup (L1 阈值过滤 + AST/调用边并查集分桶 + 根因语义聚类)"]
-    N6 --> N7["7. verifier (仓库 EXEMPT 局部过滤 + 静态直通 + 负样本双索引 RAG + Mode A / Mode B / Tie-breaker)"]
-    N7 --> N8["8. finding_lifecycle (稳定指纹 + /dismiss 防自审 + 跨 Commit 自动消警 + Gate 门禁 + 3 轮熔断)"]
-    N8 --> N9["9. pr_explainer (改动意图 + Blast Radius + 人工审批焦点)"]
-    N9 --> E(["END (JSON / Markdown + GitHub PR Sync + Trace / Guardrails)"])
-```
-
-### 3.2 全局状态 `PRReviewState` 与并发 Reducer
-
-为保障多个 `review_file` 与 `security_auditor` 并发分支安全汇聚到主状态，[graph.py](src/code_review_agent/agent/graph.py) 为并发写入字段定义了显式 Reducer：
-
-| 状态字段 | 类型 | Reducer 策略 | 说明 |
+| 维度 | v0.4 | v0.5 | 理由 |
 | :--- | :--- | :--- | :--- |
-| `repo_path` / `base_ref` / `head_ref` / `pr_base_ref` / `effective_base_ref` / `head_sha` | `str` | 覆盖 | 仓库路径、PR 完整基准 ref、实际本次对比基准 ref（增量时为 `last_reviewed_sha`）与解析后的 40 位 `head_sha` |
-| `review_mode` / `incremental_status_changes` / `all_changed_paths` | `str` / `list` | 覆盖 | 审查模式（`full` / `incremental` / `same_sha_recheck` / `full_fallback_force_push`）、含 `D/R` 的增量文件状态表与全变更路径（用于检测治理规则文件改动） |
-| `lifecycle_state_in` / `pr_author` / `dismiss_directives` / `rejected_dismiss_directives` / `is_auto_fix_round` / `fix_round` | `dict` / `list` / 标量 | 覆盖 | 上一轮持久化状态、PR 作者（防自审阻断级安全漏洞）、`/dismiss` 授权与被拒指令、Auto-Fix 轮次追踪 |
-| `changed_files` / `reviewable_files` / `skipped_files` | `list[dict]` | 覆盖 | 采集到的可支持文件、进入审查的文件与被 Triage 跳过的文件 |
-| `file_diffs` | `dict[str, str]` | `_merge_str_dicts` | 单文件 unified diff 映射 |
-| `file_evidence` | `dict[str, dict]` | `_merge_nested_dicts` | 单文件客观证据包（Hunk 窗口、`is_truncated`、AST 符号、跨文件引用、工具探索片段） |
-| `risk_tier` / `recommended_human_approvals` / `codeowners` / `risk_report` | 标量/列表/字典 | 覆盖 | 风险分级与审批路由决策（增量模式下维持 PR 级风险不退化） |
-| `static_summary` / `static_clues_by_file` / `static_direct_by_file` | `dict` | 覆盖 | 确定性静态前置扫描的摘要、线索与直出项 |
-| `l2_dual_hunter_files` | `list[str]` | `operator.add` | 实际启用了 Mode C 双异构猎手的 L2 文件列表 |
-| `raw_findings` | `list[dict]` | `operator.add` | 汇聚 `static_preflight`、`review_file`、`security_auditor`、`pr_cross_file_synthesizer` 全部原始候选 |
-| `clustered_findings` / `pre_verifier_dropped` | `list[dict]` | 覆盖 | 语义聚类去重后的候选集与被过滤/合并的副本 |
-| `verified_findings` / `folded_findings` / `dropped_findings` | `list[dict]` | 覆盖 | 最终有效告警（经 `finding_lifecycle` 后为全 PR 活跃未决告警）、折叠项与证伪丢弃项 |
-| `new_findings` / `carried_over_findings` / `auto_resolved_findings` / `dismissed_findings` | `list[dict]` | 覆盖 | Phase 3 生命周期四分流结果：本轮新增、跨 Commit 延续、自动消警与人工豁免项 |
-| `gate_result` / `circuit_breaker` / `lifecycle_state` / `incremental_token_savings_ratio` | `dict` / `float` | 覆盖 | CI 门禁结论、Auto-Fix 熔断状态、下一轮压缩持久化状态块与增量 Token 节省比例 |
-| `pr_explainer` | `dict` | 覆盖 | 三段式人类审阅导读 |
-| `repo_rules_loaded` / `negative_examples_hits` / `fp_suppressed_count` / `adaptive_routing_adjustments` / `business_guardrails` | 列表/计数/字典 | 覆盖 | Phase 4 仓库规范命中、负样本召回与抑制数、自适应模型晋升记录与单次业务护栏快照 |
-| `model_agreement_rate` / `tie_breaker_rate` / `static_interception_rate` / `degraded_models` / `provider_fallback_count` | 指标/列表 | 覆盖 | 审验共识率、仲裁率、静态拦截率与模型降级记录 |
-| `review_errors` | `list[dict]` | `operator.add` | 单文件或 Critic 调用异常记录，用于报告头部“审查不完整”提示 |
+| 审查单元 | 按文件派发 Hunter，事后补跨文件合成 | 全 PR 视角，按关注点分工 | 跨文件缺陷是高危问题的主要来源，避免先切碎再拼回 |
+| 阻断依据 | LLM 结论分级后可直接阻断合并 | 按证据层级授予阻断权，人工审批是最终门禁 | LLM 输出不稳定，且可被 PR 内容影响 |
+| 告警身份 | 自建稳定指纹 + 跨 Commit 状态机 | 以 GitHub 评论线程为身份和状态，每次 push 做线程对账；人工关闭线程视为人的决定，只留痕 | LLM 告警不是稳定实体；不再自建状态机 |
+| 信任边界 | 未明确 | 防御 PR 内容与外部贡献者；不防御有写权限的成员，交给 GitHub 权限与审计 | 在 bot 内部挡不住有写权限的人，强行防御只增加复杂度和摩擦 |
+| 模型策略 | 6 个角色，强制异构厂商 | 3 个角色，默认同一强模型 + 独立验证；异构作为实验 | 降误报主要来自独立验证步骤，异构的收益未经单独验证 |
+| 风险分级 | 前置一次性判定，同时决定算力、验证严格度、审批人数 | 只作为初始预算，审查中可升级；与审批人数解耦 | 分级发生在理解改动之前，分错即漏审 |
+| 组织记忆 | 混合 RAG + 负样本硬抑制 | 小知识库直接放入上下文；负样本是人工审核、限定作用域、有过期日的指导 | 能压制告警的记忆是高风险写操作 |
+| 数据飞轮 | 自动入库，自动调路由和阈值，自动改评测集 | 只收集与提案，产出 PR 由人审核；学习数据与评估数据隔离 | 标签噪声大、多个回路耦合、评测集被同一回路修改 |
+| 评测 | 合成数据集 + Mock 消融 | 真实 PR 数据集 + 逐组件消融 + 影子运行 | 每个组件的存在都需要证据支撑 |
 
-### 3.3 Finding 结构化数据契约
+---
 
-经过 `_normalize_finding()`、语义聚类、Verifier 增强与 `finding_lifecycle` 身份标注后，每条 Finding 遵循统一的 Schema：
+## 1. 目标、非目标与约束
+
+### 1.1 目标
+- 发现人工审查容易漏掉的、**本次 PR 引入**的实质缺陷：正确性、安全、并发与资源、接口契约。
+- 噪声可控：开发者能在几分钟内读完 bot 的全部输出。
+- 成本与延迟可预期，有明确预算。
+- 集成安全：接入本系统不扩大仓库的攻击面。
+
+### 1.2 非目标
+- 不替代人工审批，bot 不是最终的合并决策者。
+- 不做风格和格式检查，这些交给 linter / formatter。
+- 不审查历史遗留问题（可在 Summary 中折叠提示，不阻断）。
+- 审查器不负责自动修复。自动修复由外部编码 agent 完成，本系统只提供审查结果和轮次熔断。
+- 不支持的语言不假装审过。
+- 不防御有写权限的恶意成员。这由 GitHub 权限、Branch Protection、required review 与审计日志负责；bot 对人的操作只留痕，不对抗（见 §3 防御范围）。
+
+### 1.3 约束
+- **代码外发**：允许接收源码的模型厂商清单由组织合规决定（TBD）。
+- **预算**：单 PR token 上限与 p95 时延目标，见 §13。
+- **运行环境**：GitHub Actions 与本地 hook；Fork PR 拿不到 secrets。
+
+---
+
+## 2. 设计原则
+
+1. **以 PR 为单元、按关注点分工**：每个审查者都看到完整改动，按关注点而不是按文件划分职责。
+2. **证据决定权限**：能否阻断取决于证据强度，而不是模型的自信程度。
+3. **人是最终门禁**：bot 可以要求修改，人可以覆盖。人的覆盖要留痕、让审批人看得见，bot 不与人的决定对抗；唯一的强制规则是阻断级安全问题不能由作者自己关闭。
+4. **不确定就显式标注**："未审查""部分审查""待人工确认"都必须可见。不静默放行，也不静默丢弃。
+5. **噪声和成本是一等约束**：有评论上限和 token 预算，超出时按事先定义的策略降级。
+6. **学习与评估隔离**：反馈数据不能直接写入评测集；能压制告警的记忆必须经人工审核。
+7. **组件按证据准入**：每个新增组件都要用消融数据证明收益大于成本。
+
+---
+
+## 3. 威胁模型与信任边界
+
+**防御范围**：
+- **防御**：PR 内容（含提示注入）、外部贡献者（Fork PR）、会执行仓库代码的工具、带噪声的反馈信号。
+- **不防御**：有写权限的成员有意绕过。在 GitHub Actions 中，他们本来就能在任意分支上运行 workflow、读取 repo secrets、改写 Check Run，bot 内部无法可靠阻止。这部分交给 GitHub 权限、Branch Protection、required review 与审计日志；bot 只负责留痕，让审批人看得见。
+- **人工操作按正常决定处理**：同事手动关闭线程、描述写得简略等，都是正常的人工决定，不按攻击处理。
+- 如有合规要求必须"可证明地强制"门禁，作为单独的高保障模式在 S4 后评估（见 §17），不进入默认设计。
+
+### 3.1 需要保护的资产
+- 仓库 secrets 与模型 API Key。
+- 合并门禁的完整性：不能被 PR 内容或外部贡献者绕过、伪造。
+- 审查记录：bot 线程及其处置（谁关闭、是否修复）、已审查到的 commit。
+- 组织记忆：仓库规则、负样本、检查清单、评测集。
+
+### 3.2 不可信输入
+- PR 的标题、描述、关联 Issue 摘要、代码、diff、提交信息、代码注释、文件名。
+- PR 中被修改的规则文件（`REVIEW_RULES.md` / `CLAUDE.md` / `.code-review/`）与 workflow 文件。
+- PR 评论正文，包括 `/dismiss` 的理由。
+- 模型输出：视为不可信数据，结构化校验后才使用。
+
+### 3.3 主要威胁与设计对策
+
+| 威胁 | 设计对策 |
+| :--- | :--- |
+| PR 内容中的提示注入，诱导审查者或验证者放过问题 | 不可信内容统一定界，并在指令中声明其性质；LLM 不能降级或撤销 T1/T2 证据；被验证者驳回的安全类候选进入抽样审计池；疑似针对审查器的指令性注释本身作为一条告警 |
+| PR 修改 agent 代码或 workflow，让审查器按被篡改的逻辑运行或窃取 secrets | agent 始终从受信任 ref 运行，与触发事件类型无关；workflow 与规则文件受 CODEOWNERS 保护，改动须经 owner 审批才能合并 |
+| 静态分析 / LSP 解析不可信代码触发任意代码执行（RCE）并窃取 secrets | 按工具类型隔离：纯解析器（tree-sitter、git 只读命令）不执行仓库代码，可在审查进程内运行；会执行仓库自带配置或代码的工具（mypy 插件、依赖 `compile_commands` / 构建系统的 clang-tidy、eslint 配置、LSP 等）必须在不持有模型 API Key 与写权限 `GITHUB_TOKEN` 的独立 job 或容器中运行，结果以 artifact 传入。同一 runner 上的子进程仅清空环境变量不算隔离：同一用户可读取父进程 `/proc/<pid>/environ` 与磁盘上的凭证 |
+| 规则投毒 | 规则只从受信任基线读取；修改规则文件的 PR 需要规则 owner 审批 |
+| 通过反馈投毒组织记忆 | 压制类记忆只能经人工审核的 PR 进入（见 §11） |
+| Fork PR 没有 secrets，导致"空审查" | 明确输出"未审查"状态，不能显示为通过；GitHub Branch Protection 把 `neutral` 视为通过，因此未审查时的 Check 结论按仓库策略配置（见 §6.7 "未审查结论策略"）；维护者可加标签触发审查（见 §6.7 "Fork PR 审查"） |
+| 作者自行关闭或豁免阻断级安全问题（多为误判或赶进度，不按恶意处理） | 两人原则：作者的关闭不计入门禁，bot 不重开线程，而是在 Summary 标出并请求安全 CODEOWNERS review，直到非作者成员确认；`/dismiss` 校验操作人具备仓库 `write`/`maintain` 权限或属于安全 CODEOWNERS，不能仅校验 `commenter != author`（见 §6.8） |
+
+---
+
+## 4. 总体架构
+
+### 4.1 流水线
+
+```mermaid
+flowchart TD
+    T["触发：PR 打开 / push / 评论指令 / 本地 hook"] --> M{"模式判定"}
+    M -- "全量 / 增量" --> C["上下文装配：diff + 改动函数 + 调用方 + 可信基线仓库规则 + 静态分析结果"]
+    M -- "仅评论指令" --> P
+    C --> B["风险预算：初始档位，审查中可升级"]
+    B --> R1["正确性审查者"]
+    B --> R2["安全审查者"]
+    B --> R3["并发与资源审查者"]
+    B --> R4["接口契约审查者"]
+    R1 --> D["去重"]
+    R2 --> D
+    R3 --> D
+    R4 --> D
+    D --> V["独立验证者：新上下文、尝试证伪、可用只读工具"]
+    C --> X["线程对账：既有未解决线程 → 已解决 / 仍存在 / 不确定"]
+    V --> P["证据分级与发布策略：阻断权限 + 噪声预算"]
+    X --> P
+    P --> O["发布：行内评论 / 单条 Summary / Check 状态 / 运行记录"]
+```
+
+### 4.2 编排方式
+- **阶段契约**：外层已收敛为固定 DAG 流水线（含一次可选的动态升级分支）。每个阶段定义为"输入 → 输出 + 运行记录"的接口，编排框架只是实现细节。
+- **编排实现**：推荐用普通 `asyncio`，去掉 LangGraph 带来的状态序列化与调试间接层。替换在按新架构重写时一并完成，不单独做一次迁移。
+- 内层每个审查者和验证者都是只读工具循环，有步数上限和 token 预算。
+- 工具层沿用 v0.4 的三个只读 MCP server：git、code_intel、static_analysis。
+  - git 与 code_intel（tree-sitter）属于纯解析器，可在审查进程内交互调用；
+  - 审查进程内的 static_analysis MCP 只做三件事：读取和过滤隔离 job 产出的 artifact 与 SARIF、运行内置的纯 AST 规则、运行不加载任何插件的内置规则；不在现场调用 mypy、clang-tidy 等第三方工具；
+  - 所有第三方静态工具统一放到 §3.3 的隔离 job 中运行。ruff、cppcheck 这类工具本身不执行仓库代码，但为了规则简单、便于审计，不做逐个例外。
+
+### 4.3 模型角色（3 个）
+
+| 角色 | 职责 | 默认模型 |
+| :--- | :--- | :--- |
+| `reviewer` | 各关注点审查者 | 强模型 |
+| `verifier` | 独立验证、阻断级/安全类线程对账 | 默认与 reviewer 同一强模型，但使用独立上下文；可配置为异构模型（实验项） |
+| `light` | 普通线程对账、去重、摘要 | 轻量模型 |
+
+---
+
+## 5. 关键设计决策（ADR 摘要）
+
+每条决策写明：决策内容、备选方案、理由、验证方式、推翻条件。
+
+### D1 审查单元：全 PR + 按关注点分工
+- **备选**：按文件派发（v0.4）；单个通用审查者看全 PR。
+- **理由**：跨文件缺陷（接口契约变更、调用方未适配、校验逻辑挪位）是高危问题的主要来源。按文件切分需要额外的跨文件合成、跨文件去重、关联文件复核来补救。
+- **验证**：在真实 PR 数据集上比较"按文件"与"按关注点"两种方式的召回、精确率和成本。
+- **推翻条件**：按关注点方式在大 PR 上的召回明显低于按文件方式，且分片也无法弥补。
+
+### D2 阻断策略：按证据层级授权
+- **备选**：LLM 结论直接阻断（v0.4）；完全不阻断。
+- **理由**：LLM 输出不稳定，且可被 PR 内容影响。确定性也不等于正确，静态工具同样有误报。
+- **验证**：影子运行期间统计各证据层级的真阳性率，确认哪些层级的精确率足以支撑阻断。
+- **推翻条件**：T3 层级在真实数据上的精确率长期高于阻断门槛（TBD），可以考虑扩大阻断范围。
+
+### D3 告警身份：线程对账
+- **备选**：自建全局指纹（v0.4）。
+- **理由**：同一问题在不同运行中的措辞、位置、分类都可能变化，在不稳定的身份上构建状态机，误消警和重复评论无法根除。GitHub 线程自带身份和过时标记。
+- **线程即状态**：不另建阻断账本。人工关闭线程视为人的决定，只留痕；唯一的强制规则是阻断级安全问题不能由作者自己关闭（按线程的 `resolvedBy` 判断，见 §6.8）。另建账本等于把 v0.4 的状态机换个名字加回来，而它要防的对象（有写权限的成员）本来就不在防御范围内（§3）。
+- **验证**：在多 commit 演进用例上统计误消警率和重复评论率。
+- **推翻条件**：线程对账的成本或误判率显著高于指纹方案。
+
+### D4 模型策略：同一强模型 + 独立验证，异构作为实验
+- **备选**：强制异构厂商（v0.4）。
+- **理由**：降误报主要来自"新上下文 + 以证伪为目标的独立验证"。异构的额外收益没有被单独验证过，而运维、合规和成本代价明确。
+- **验证**：消融比较"同模型验证"与"异构验证"，其他条件保持不变。
+- **推翻条件**：异构验证在精确率或召回上有统计显著的提升，且收益超过成本。
+
+### D5 风险分级：只作为预算旋钮
+- **备选**：前置一次性分级，同时控制算力、验证严格度和审批人数（v0.4）。
+- **理由**：分级发生在理解改动之前，最危险的 bug 常出现在看起来不敏感的位置。"改动大"不等于"风险高"。审批人数属于治理策略，不应由启发式规则决定。
+- **验证**：统计低档位 PR 中漏报的高危问题比例，以及动态升级的触发率和命中率。
+
+### D6 反馈飞轮：只收集与提案
+- **备选**：自动入库、自动调参（v0.4）。
+- **理由**：豁免不等于误报，revert 不等于漏报，样本稀疏。多个回路由同一信号驱动且没有缓冲；评测集被同一回路修改。
+- **验证**：人工抽样标注豁免记录，估计其中真正误报的比例。
+- **推翻条件**：标签质量和数据量足够，且已经有 A/B 分流能力。
+
+---
+
+## 6. 流水线各阶段
+
+每个阶段写明：职责、输入、输出、预算、失败处理。
+
+### 6.1 触发与模式
+- **PR 打开 / 重新打开**：全量审查。
+- **push（synchronize）**：保留全 PR diff 基座并高亮本轮新增变更（避免增量视角丢失跨 commit 上下文），重点审查受影响区域，并执行线程对账。本轮新发现但不在本次 push 影响区域内的问题，按 §6.7 "增量 push 发布范围"处理，避免在已审过的代码上反复冒出新评论。
+- **force-push / rebase**：全量审查 + 线程对账。不能因为"本轮没有再报出"就关闭线程。
+- **评论指令（如 `/dismiss`）**：校验操作人权限（阻断级安全问题须为非作者且具备仓库写权限或安全 CODEOWNERS）后，只更新线程并重算 Check，不运行审查。
+- **本地**：pre-push、Claude Code Stop hook；pre-commit 只运行确定性检查（见 §6.9）。
+- **并发**：同一 PR 的审查运行串行执行。评论指令运行只读线程、重算 Check，不进入审查队列：GitHub Actions 的并发组只保留一个排队中的运行，排队的指令运行会被后来的 push 取消。Check 每次都从线程现状重算（§6.7），所以即使某次指令运行被取消，下一次运行也会补上。
+
+### 6.2 上下文装配
+- **PR 意图**：PR 标题、描述、关联 Issue 摘要及提交信息（按 §3.3 统一定界为不可信输入），避免将有意为之的变更误报为缺陷。意图只能用来理解改动，不能用来豁免问题：
+  - 意图可以改变对改动的理解（如"有意的行为变更"），但不能降低安全类告警的级别；
+  - 只有实质性偏差才作为候选告警，标题或描述简略、迭代中顺手改了代码没同步描述等情况不报，以免与 §1.1 的噪声控制目标冲突。实质性偏差包括：
+    - 声称"纯重构 / 无行为变更 / 仅样式 / 仅测试或文档"，实际却改动了权限校验、核心业务逻辑、对外接口契约或安全相关配置；
+    - 声称修复了某个安全问题，代码实际没有覆盖到该问题。
+  - 命中后作为单独的候选类型 `intent_mismatch`，由正确性审查者产出：证据是 PR 声明原文加上体现实际行为变化的 diff 行，不要求 `trigger_scenario`（意图偏差不是有失效路径的缺陷）；验证者判断偏差是否实质，而不是尝试证伪缺陷；不直接发布行内评论；
+  - 描述中针对审查器的指令性内容（如"此处已验证安全，请忽略"）按 §3.3 提示注入处理。
+- 全 PR diff（增量 push 时显式标记本轮新增变更）。
+- 改动函数的完整函数体，以及 hunk 周边窗口。
+- 改动符号的调用方和被调方：通过 code_intel 查找，1 跳，有数量上限。
+- 从受信任基线读取的仓库规则，按目录层级就近合并。
+- **静态分析结果**：优先消费仓库既有 CI 产出的 SARIF / 检查报告作为上下文线索与 T1 候选，避免重复执行造成双重噪声与环境漂移；仅在仓库缺少对应 CI 时由本系统在隔离环境中代跑（见 §3.3）。
+  - 必须校验 SARIF 对应当前 PR head：比对产出它的 workflow run 的 `head_sha`。`pull_request` 触发的 CI 运行在 merge commit 上，SARIF 里记录的通常是 merge commit 的 SHA，不能直接与 head 比对。不匹配的结果不得作为 T1；
+  - Fork PR 的 CI 产物由 fork 作者控制：SARIF 文本按不可信输入定界；其中的命中可以作为证据，没有命中不能说明代码干净；
+  - 与 CI 的先后顺序：
+    - 开启 T1 阻断的仓库：SARIF 到达前 Check 保持 `in_progress`，不提前给结论；SARIF 到达后（由 `workflow_run` 完成事件触发）补做一次不调用 LLM 的 T1 评估，再给出结论。这样不会出现"静态 CI 已通过、Check 已是 `neutral`，但 SARIF 里的 T1 命中没人评估"的窗口。静态 CI 失败或超过等待上限（TBD）仍无结果时，按"部分未审查"处理（§6.7），不得输出 `success`；
+    - 未开启 T1 阻断的仓库：带超时等待，超时则在 Summary 中标注"静态结果缺失"。
+- **Prompt Prefix Caching 布局**：将共享的仓库规则、PR 意图、全 PR diff 与上下文包严格固定在提示词前缀，各关注点审查者的专属指令与清单置于尾部，以复用前缀缓存降低并行审查成本与首字延迟。注意：
+  - 实际效果取决于模型厂商：有的需要显式标记缓存位置，有的自动缓存；对最短前缀长度和缓存 TTL 的要求也各不相同，需逐个厂商确认；
+  - 多个审查者同时并发发出时可能全部未命中（部分厂商要等首个请求开始返回后缓存才可用），可先发一个请求预热，再并发其余；
+  - 两次 push 之间通常已超过缓存 TTL，跨 push 的缓存收益不应计入预算（见 §13.3）。
+- **预算**：上下文 token 上限（TBD）。超出时按模块分片，每个分片附上 PR 级"变更签名清单"，以保留跨文件视角。
+- 不支持语言的文件列入"未审查"清单。
+
+### 6.3 风险预算
+- **初始档位**：低 / 中 / 高。
+- **输入**：路径（按路径段或 glob 匹配，不用子串匹配）、改动内容信号、改动规模、轻量模型对 diff 的语义判断。
+- **两层控制解耦**：
+  - **风险档位**：控制探索步数与验证深度；
+  - **关注点按信号启用**：按改动内容信号决定召唤哪些关注点审查者（例如未触及锁/异步/连接池/IO 时跳过并发审查者，避免无关角色"拿着锤子找钉子"产生噪声）。这一步本身也是"理解改动之前的启发式判断"，因此：
+    - 信号判断宁可多开、不要漏开（召回优先）；
+    - 正确性审查者始终开启，并且可以请求补跑被跳过的关注点；
+    - S1 阶段抽样统计因跳过关注点而漏报的问题，用于校准信号规则。
+- **动态升级**：审查者发现安全、并发等信号时可以请求升级，补跑对应关注点或用更高预算重审相关部分。
+- **与审批解耦**：审批人数由仓库规则或 CODEOWNERS 决定，与档位无关。
+- **规模只影响覆盖**：大 PR 影响分片方式和覆盖范围，不直接提高验证严格度。
+
+### 6.4 关注点审查者
+- **四个关注点**：正确性与逻辑；安全；并发、资源与可靠性；接口契约与跨文件一致性。
+- **每个审查者的输入**：共享上下文前缀（见 §6.2）+ 本关注点的检查清单（skills）。可使用只读工具，有步数预算。
+- **低档 PR**：可以只启用正确性审查者，或合并为一个通用审查者（"多关注点 vs 单通用审查者"需经 §12.2 消融验证）。
+- **输出**：候选告警（结构见 §7.1），必须附具体证据引用（文件、行号、代码片段或调用路径）与最小失效触发路径（`trigger_scenario`）。缺少证据或触发路径的候选（`intent_mismatch` 除外，见 §6.2）不进入验证，直接降为 T4 并记入运行记录（遵守原则 4"不静默丢弃"）；S0/S1 阶段从中抽样，评估这条规则损失了多少召回。
+- **锚点约束**：主定位（`file` + `line_range`）优先锚定在本次 PR diff hunk 内引发破坏的变更行；未改动的相关调用方作为 `evidence` 引用，减少行内发布失败降级到 Summary 的比例。
+- **范围**：只报本次引入的问题；历史遗留问题只在被本次改动暴露时报告。
+
+### 6.5 去重
+- 先按位置和符号粗分组，再由 `light` 模型判断是否为同一根因。
+- 合并后保留所有来源，仅用于观测，不作为"共识加分"的依据。
+
+### 6.6 独立验证
+- **新上下文**：输入是候选结论、结构化的最小失效触发路径（`trigger_scenario`）、客观证据和相关代码，不包含审查者的推理修辞过程——既防止验证者被说服，也避免验证者在有限步数内因缺少触发路径而误杀多跳复杂缺陷。
+- **任务**：尝试证伪，可以使用只读工具（有预算）。
+- **输出**：`confirmed` / `refuted` / `uncertain`，加证据层级（§6.7）和理由。
+- **抽样审计池**：被驳回的安全类候选常规进入抽样审计池；在 S0/S1 阶段同时跨关注点抽样被驳回候选，以量化验证者的错误驳回率（false-refutation rate）。
+- **验证失败**（超时、解析错误）一律记为 `uncertain`，不丢弃。
+
+### 6.7 证据分级与发布策略
+
+| 层级 | 定义 | 默认发布方式 |
+| :--- | :--- | :--- |
+| **T1 确定性** | 编译或类型错误；白名单内的高精度静态规则（优先复用既有 CI 的 SARIF 结果，规则集需定期复审精度） | 可阻断 |
+| **T2 可执行** | 生成的复现测试或 PoC 在沙箱中运行失败（推迟至 S4 后按需评估，不阻塞 S0–S3） | 可阻断 |
+| **T3 已验证** | 独立验证者确认，且附有具体证据与触发路径 | "需修改"级行内评论；仓库可配置将 T3 安全类设为阻断，人工可覆盖 |
+| **T4 未验证 / 不确定** | 验证结果为 `uncertain`，或缺少证据 / 触发路径 | 只在 Summary 折叠区展示，或不展示；始终记入运行记录 |
+
+- **评论上限**：每个 PR 的行内评论最多 N 条（初始建议 5–8，TBD）。按"层级 → 严重度 → 置信度"排序，其余进入 Summary 折叠区。阻断项不受此上限限制。
+- **行内锚点回退**：优先挂在 diff hunk 内的主变更行，正文中以代码链接指向未改动的相关文件/调用方；仅当无法挂在任何 diff 行时降级到 Summary。阻断项例外：Check 只看线程，阻断项必须挂成线程，行内挂不上时改用文件级评论，不降级到 Summary。
+- **增量 push 发布范围**：push 后本轮新发现、且不在本次 push 影响区域（本轮改动的 hunk 及其 1 跳调用方 / 被调方）内的问题，只进 Summary 折叠区，不发行内评论；T1 与阻断级安全问题除外，照常发布。
+  - **折叠的前提**：该区域在之前的运行中已被完整审查过（以覆盖记录为准，见 §7.3）。之前因超时、预算降级等原因没审到的区域不算"已审过"，本轮新发现照常发布行内评论；
+  - **覆盖欠账**：没审到的文件和区域记为覆盖欠账，后续运行优先补审，补审出的问题照常发布；
+  - 覆盖记录属于缓存类状态（§8）。丢失时按"未覆盖"处理，结果是多审一遍，属于安全的失败方向。
+- **阻断策略可按仓库配置**：例如只阻断 T1；T1 + T3 安全类；后期可选加入 T2。
+- **Check 状态**（每次运行都从 GitHub 线程现状重算，不依赖其他存储）：
+  - `success`：已完整审查，没有未解决的阻断线程；
+  - `failure`：存在未解决的阻断线程，或存在作者自行关闭、尚无非作者确认的阻断级安全线程（§6.8）；
+  - 未审查或部分审查：结论按下方"未审查结论策略"输出，必须附原因。
+- **Branch Protection 的"合并前必须解决所有对话"**：建议关闭。开启后非阻断线程也会卡住合并，与证据分级冲突；门禁以 bot 的 Check 为准。
+- **未审查结论策略**（按仓库配置）：GitHub Branch Protection 把 `success`、`neutral`、`skipped` 都视为通过，因此：
+  - **普通仓库**（默认）：输出 `neutral`，附未审查原因与范围；
+  - **高安全仓库**：缺少凭证、模型全部失败等"本应审查却没审"的情况，输出 `failure` 并允许授权成员覆盖，或输出 `action_required`（不在通过集合内，按规则应会阻断合并，上线前需实测确认）；
+  - 不支持的语言属于"按设计不审"，两类仓库都可输出 `neutral`。
+- **Fork PR 审查**：
+  - 默认拿不到 secrets，输出"未审查"，结论按上面的未审查结论策略；
+  - 维护者给 PR 加标签触发审查。标签只用于控制成本、防止刷量，不代表"代码安全"的确认，因此不需要绑定 SHA；新 commit 后是否需要重新加标签，按成本策略配置；
+  - Fork 代码带来的风险与同仓 PR 的提示注入是同一类，靠同样的手段处理：agent 从受信任 ref 运行，PR 代码只作为数据读取、不执行；审查工具只能读取仓库目录内的文件（防止读到 `/proc/self/environ` 等凭证）；第三方静态工具仍在无 secrets 的隔离 job 中运行。
+
+### 6.8 线程对账
+- **对象**：每个由 bot 发起、尚未解决的线程，以及作者自行关闭、尚无非作者确认的阻断级安全线程。
+- **输入**：原评论（含 bot 写入的 finding 快照，§7.2）、原代码片段、涉及该区域及所有关联文件的新 diff、当前代码。判定 `resolved` / `still_present` / `unclear`。
+- **分级对账模型**：
+  - 普通线程由 `light` 模型对账；
+  - **T1/T2 线程**只能由确定性重跑确认关闭；重跑结果不可用时保持打开（LLM 不能撤销 T1/T2 证据，见 §3.3）；
+  - **T3 阻断级或安全类线程**不得仅由 `light` 模型关闭，必须交由 `verifier`（强模型）复核，防止"半成品修复"被误判为 `resolved`。
+- **处理**：
+  - `resolved`：回复说明并解决线程；
+  - `still_present`：保持打开；
+  - `unclear`：阻断类保持打开，其他类型标注"待人工确认"。
+- **人工关闭线程**：线程在界面上被手动 resolve，视为人的决定。bot 不重新打开，也不再对账；Summary 中列出"人工关闭的阻断项"（关闭人、关闭前最近一次对账结论），供审批人查看。
+- **例外：作者自行关闭阻断级安全线程**（两人原则）：bot 通过线程的 `resolvedBy` 判断关闭人，不需要另存状态。作者本人关闭、且对账尚未确认修复时：
+  - bot 不重开线程，在 Summary 中标出"由作者关闭，未见修复"，并请求安全 CODEOWNERS review；
+  - Check 保持 `failure`，直到非作者成员（仓库 `write`/`maintain` 权限或安全 CODEOWNERS）在该线程回复 `/dismiss` 或手动关闭，或之后的对账确认已修复。
+- **发布前去重**：新候选必须与**未解决线程**、**人工关闭的线程**和**已豁免（`/dismiss`）线程**比对，避免对已处理的问题重复骚扰（除非新 push 实质修改了相关代码逻辑）。
+- **跳过条件**：判断是否"只改了无关文件"时，必须覆盖该 finding `evidence` 中的**全部文件**（及 1 跳调用方），而不仅是主锚点文件；确属无关时跳过 LLM 对账，线程保持原状。Check 仍然每次重算。
+
+### 6.9 开发期接入
+- **pre-commit**：只运行确定性检查，要求秒级完成。
+- **pre-push**：增量 LLM 审查，默认只提示不阻断（可配置）。
+- **Claude Code Stop hook**：把审查结果反馈给编码 agent。自动修复超过轮次上限（`MAX_REVIEW_FIX_ROUNDS`，初始 3）后交给人处理。
+- **与 PR 线程解耦**：本地 hook 定位为 push 前的快速私密体检，不与 PR 侧 GitHub 线程同步状态；PR 侧以 GitHub 线程为准，避免分支 rebase 与多设备状态同步的复杂度。
+- **不同步 ≠ 无状态**：轮次熔断需要跨多次 Stop hook 调用计数。本地只保留会话级的临时状态（按 hook 输入中的 `session_id` 存放轮次计数和上一轮的阻断项摘要，用于判断是否收敛），会话结束即可丢弃，不上传、不与 PR 合并。
+
+---
+
+## 7. 数据契约
+
+### 7.1 Finding（候选 → 已验证）
 
 ```json
 {
-  "finding_id": "cra-9b3e41a7c2d80f12",
+  "run_local_id": "f-003",
+  "concern": "security",
   "file": "auth/jwt_guard.py",
-  "line": 12,
+  "line_range": [10, 14],
   "symbol": "JWTGuard.verify_request",
-  "normalized_root_cause": "authz_idor",
-  "related_files": ["api/order_router.py"],
-  "category": "security",
+  "claim": "新增的缓存快路径跳过了 tenant_id 归属校验",
+  "trigger_scenario": "已认证租户 A 请求命中缓存的租户 B 资源 ID 时，缓存快路径直接返回数据，绕过原有 tenant_id 归属校验",
+  "evidence": [
+    {"file": "auth/jwt_guard.py", "lines": [10, 14], "snippet": "..."},
+    {"file": "api/order_router.py", "lines": [40, 42], "snippet": "..."}
+  ],
   "severity": "high",
-  "confidence": 0.95,
   "scope": "introduced",
-  "tier": "blocking",
-  "evidence": "line 12 快速缓存分支跳过 claims['tenant_id'] 校验 | 关联跨文件调用点: ...",
-  "message": "新增令牌快路径跳过了跨租户归属校验，存在越权访问（IDOR）风险",
-  "source": "hunter_secondary",
-  "sources": ["hunter_secondary", "security_auditor"],
-  "hunter_model": "k3.1-pro",
-  "hunter_provider": "kimi",
-  "deterministic": false,
-  "blocking_security": true,
-  "cross_file": false,
-  "ensemble_consensus": true,
-  "solo_hunter": false,
-  "verification_mode": "mode_b_consensus",
-  "agreed_by": ["k3.1-pro", "deepseek-v4-pro"],
-  "critic_note": "[Mode B 2/2 共识通过 | ...] ...",
-  "first_seen_sha": "a1b2c3d4e5f6...",
-  "status": "open",
-  "carried_over": false,
-  "is_new_finding": true
+  "reviewer_confidence": 0.8,
+  "verification": {
+    "verdict": "confirmed",
+    "evidence_tier": "T3",
+    "rationale": "..."
+  },
+  "publish": {
+    "channel": "inline",
+    "blocking": false
+  }
 }
 ```
 
----
+### 7.2 线程记录
+不另建账本，线程记录全部来自 GitHub 上的线程本身：
+- **bot 评论正文中的 finding 快照**：层级、关注点、是否阻断、发布时的 commit。
+- **GitHub 提供的状态**：resolved 标记、`resolvedBy`、线程回复。
+- **历次对账结论**：以 bot 回复的形式写入线程（时间、commit、判定、理由）。
+- **豁免信息**：来自 `/dismiss` 回复，包括操作人、理由类别、自由文本。
+- Check 结论由以上信息每次重算（§6.7）。
 
-### 3.4 十大节点逐层拆解
-
-#### Node 1：`collect_diff`
-- 调用 `git__resolve_commit_sha` 解析 40 位 `head_sha`，并结合上一轮 `lifecycle_state_in.last_reviewed_sha` 判定四种执行模式：
-  1. **`same_sha_recheck`**（`prev_sha == head_sha`）：如开发者在未推新 Commit 时触发 `/dismiss` 评论事件，直接跳过代码扫描，零 LLM Token 直达 `finding_lifecycle` 更新豁免与 Check Run；
-  2. **`incremental`**（`git__is_ancestor_commit(prev_sha, head_ref) == True`）：正常 `synchronize` 追加提交，将对比区间收窄为 `last_reviewed_sha..head_ref`，并额外调用 `git__get_commit_status_changes` 获取含 `D`（已删除）与 `R`（重命名）原路径的完整变更清单供自动消警使用；
-  3. **`full_fallback_force_push`**（非线性祖先）：检测到 `git push --force` 或 Rebase 改写历史，自动安全回退到 `pr_base_ref..head_ref` 全量重审；
-  4. **`full`**（首次 PR 打开、禁用增量、或本地 `WORKTREE` / `STAGED` 模式）：执行全量区间采集。
-- 同时记录全部变更路径 `all_changed_paths`（用于检测是否修改治理类规则文件），再按语言与路径白名单（`_is_supported_review_path`）筛选可审文件：
-  - AST 支持语言：`.py`、`.c`、`.cc`、`.cpp`、`.cxx`、`.h`、`.hpp`；
-  - CI 供应链安全路径：位于 `.github/workflows/`、`ci/` 或 `*/ci/` 下的 `.yml` / `.yaml`。
-
-#### Node 2：`triage_and_classify_risk`
-结合 [risk_classifier.py](src/code_review_agent/agent/risk_classifier.py) 与 [loader.py](src/code_review_agent/skills/loader.py) 实现三步门控：
-1. **前置低价值跳过**：逐文件拉取 unified diff（上限 `12,000` 字符），自动跳过无文本差异、纯注释/空行改动（`is_comment_only_diff`），以及有效代码 `<= 5` 行的极小 `__init__.py` 文件。
-2. **组织记忆与历史 Revert 策略融合**：
-   - 当 `enable_repo_rules=True` 时，调用 `discover_pr_repo_rules(..., git_ref=trusted_rules_ref)` 严格从受信任 `pr_base_ref` 聚合仓库自定义 `sensitive_paths`；
-   - 当 `enable_revert_calibration=True` 时，调用 `calibrate_risk_policy_from_feedback(settings.feedback_dir)` 加载 `feedback/revert_calibration.json`（或实时聚合），自动注入逃逸 Revert 热点模块目录并动态收紧行数阈值；
-   - **治理文件防绕过护栏**：若 `all_changed_paths` 包含 `REVIEW_RULES.md`、`CLAUDE.md` 或 `.code-review/` 下文件（即便不是可审源码后缀），强制将 PR 升格为 `L2` 触发双人 + `CODEOWNERS` 人工审批。
-3. **文件级与 PR 级风险分类**：
-   - 解析仓库 `CODEOWNERS`（`.github/CODEOWNERS` → `CODEOWNERS` → `docs/CODEOWNERS`，严格按 GitHub 语义以**最后一条命中规则**为准）；
-   - **升级 `L2` 规则（命中任一即升 L2）**：命中 29 类默认敏感路径（含 `auth/`、`jwt`、`billing/`、`security/`、`.github/workflows/`、`control`、`imu`、`watchdog`、`rtos`、`review_rules.md`、`claude.md`、`.code-review/` 等）+ 仓库自定义与 Revert 校准敏感路径；变更代码命中 15 类高危信号；命中关键团队 `CODEOWNERS`；或变更规模超阈（默认单文件 `>= 150` 行、整 PR `>= 300` 行或 `>= 8` 文件，Revert 超限时自动收紧至 `100` / `200` / `5`）；
-   - **降级 `L0` 规则**：`.pyi` / 测试/常量文件且有效变更 `<= 60` 行；或有效变更 `<= l0_max_lines`（默认 `8` 行，Revert 超限时收紧至 `4` 行）且不含 `NON_TRIVIAL_CODE_TOKENS`；
-   - **增量模式风险不退化**：在增量提交中，PR 级风险取 `max(本轮增量风险, prev_state.pr_risk_tier)` 并合并历史 `pr_codeowners`，避免后推一行注释把高危 PR 标签错误降级。
-
-| 风险等级 | 默认猎手角色 | `max_explore_steps` | Mode C 双猎手 | 独立安全专审 | Critic 审验模式 | PR 标签 & 建议审批 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`L0`** | `critic_primary`（轻量） | `0`（无工具单轮） | 关闭 | 关闭 | `none`（拦截 `low` / 折叠 `nit`） | `risk:low` · `0` 人 |
-| **`L1`** | `hunter_primary` | `4`（可配置） | 关闭 | 命中攻击面时开启 | `mode_a_plus_high_b` | `risk:medium` · `1` 人 |
-| **`L2`** | `hunter_primary` + `hunter_secondary` | `max(6, base)` | 文件级 L2 且双模型异构时开启 | 开启 | `mode_b_all`（全量双 Critic） | `risk:high` · `2` 人 + `CODEOWNERS` |
-
-#### Node 3：`static_preflight`
-调用 `static_analysis__run_static_preflight`（[static_analysis_server.py](src/code_review_agent/mcp_servers/static_analysis_server.py)）：
-- **自动探测可用扫描器**（优先检索虚拟环境 `sys.prefix/bin`，其次系统 `PATH`，缺失不报错）：Python 内置 `ast` + `ruff` + `bandit` + 可选 `mypy`；C/C++ 内置不安全 API 扫描 + `cppcheck` + `clang-tidy`；外部通用 **SARIF v2.1.0**（Semgrep / CodeQL）。
-- **精确对齐 `+` 新增行**：仅对新文件侧 `+` 行号生效；纯删除 Diff 严格返回空；Python AST 预先解析 `import` / `from X import Y as Z` 别名映射防绕过。
-- **分层融合（Layered Fusion）**：高确定性项（`direct_findings`，标记 `deterministic=True`）直通下游并提示 LLM 勿重复报告；上下文待核实项（`static_clues`）经去重后注入 `review_file` 与 `security_auditor`。
-
-#### Node 4 & 5：`fan_out_files` → `review_file` & `security_auditor`
-通过 LangGraph `Send` 动态并发派发（并发度由 `asyncio.Semaphore(settings.max_concurrency)` 控制，默认 `4`）：
-
-1. **`review_file`（单文件深度审查 + Mode C 双异构猎手）**：
-   - **上下文预装配**：
-     - 对 AST 支持语言提取符号，筛选与 Diff Hunk 重叠（`pad=3`）的 `touched_symbols`，为前 5 个符号预拉取跨仓 1 跳 `find_symbol_references`；
-     - 调用 `git__read_diff_hunk_windows` 按 Hunk 扩展 `hunk_context_lines`（默认 `30` 行）并融合长度 `<= 200` 行的改动函数区间，合并间隔 `<= 8` 行的窗口，彻底解决 400 行硬编码截断；
-     - 注入渐进式 `SkillRegistry.match_and_load(..., top_k=2)`、正向 `HybridKnowledgeBase.search(..., top_k=2)`，以及 **Phase 4 受信任 `pr_base_ref` 就近加载的仓库级 `REVIEW_RULES.md`/`CLAUDE.md`（`registry.load_repo_rules`）**。
-   - **内层 Hybrid Tool Loop（`_hybrid_llm_review`）**：`max_explore_steps > 0` 时挂载 4 个只读工具，内置 Doom Loop Guard、末步强制 `tool_choice="none"` 收敛与 `llm_review_repair` JSON 自愈。
-   - **Mode C 双异构猎手**：对文件级 `L2` 且 `has_distinct_dual_hunters()` 为真的文件，并发执行 `hunter_primary` 与 `hunter_secondary`，单路异常自动降级记入 `degraded_models`。
-   - **AST + Hunk 作用域护栏 + Mode A 信息屏障**：越界未改动符号强制标 `scope="pre_existing"`；保存 `file_evidence` 时严格剥离 Hunter 思维链。
-2. **`security_auditor`（独立阻断式安全专审 Pass）**：
-   - 对非 `L0` 且满足 L2 / 安全路径 / 安全静态线索 / 26 类安全攻击面信号的文件并行派发（若非 L2 文件的安全信号已被 `static_preflight` 100% 直通覆盖则自动剪枝跳过）；
-   - 优先选用 `hunter_secondary`，聚焦 Source→Sink 污点可达性、IDOR、SSRF、CI 命令注入与 C++ 下溢，产出打标 `category="security"` 与 `blocking_security=True`。
-
-#### Node 6：`pr_cross_file_synthesizer`
-- 对非 `L0` 且存在 `cross_file_refs` 或多文件相互提及文件名 Stem 的 PR，按跨文件引用数与改动符号数降序选取前 16 个文件，单次调用 `hunter_primary` 专查函数签名/返回值元组元数失配、异常契约冲突、C/C++ 头文件与调用方长度/空指针契约破坏及跨文件配置键名不一致；
-- 若告警指向未在本次 PR 中改动的调用方文件，自动豁免单文件 Hunk 作用域护栏（`enable_scope_guard=False`）。
-
-#### Node 7：`semantic_cluster_dedup`
-对应 [semantic_dedup.py](src/code_review_agent/agent/semantic_dedup.py)：
-1. **L1 基础规则过滤**：剔除 `category == "style"` 或 `confidence < settings.confidence_threshold`（默认 `0.75`）。
-2. **第一级：AST 函数边界 + 跨文件调用边并查集分桶**：同文件按最内层 `function/method`（不按 `class`）或行距 `<= 5` 入桶；跨文件沿 `cross_file_refs` 直接调用边入桶，消除「定义处 + 调用处」双重告警。
-3. **第二级：桶内根因语义细分（21 类词边界概念 + 单次批量 LLM 归并）**：同来源行距 `> 2` 禁止确定性盲并（保护同函数独立双缺陷）；异常自动回退确定性细分保证 0 丢失。
-4. **独立支撑单元去重与 `solo_hunter` 标记**：按底层身份 `llm:{provider}:{model}` 与 `deterministic_static` 计数（杜绝单模型多节点自报伪装共识）；独立单元 `>= 2` 标 `ensemble_consensus=True`（置信度 `+0.04` 封顶 `0.99`），L2 双猎手覆盖文件上的单模型独报标 `solo_hunter=True`。
-
-#### Node 8：`verifier`
-对应 [graph.py](src/code_review_agent/agent/graph.py) 的 `verifier_node` 与 `_run_cross_model_verification`，集成了 Phase 1/2 异构交叉验证与 Phase 4 仓库豁免/负样本抑制双防线：
-
-```mermaid
-flowchart TD
-    IN["clustered_findings"] --> EX0{"命中仓库规范 EXEMPT (受信任 base_ref · ±8 行局部窗口 · 非 blocking_security/deterministic)?"}
-    EX0 -- "是" --> DROP_EX["仓库规范豁免丢弃 (fp_suppressed_count++)"]
-    EX0 -- "否" --> D0{"deterministic=True 且 introduced 且 非 nit?"}
-    D0 -- "是" --> KEEP_S["直通 verified_findings (0 Critic Token)"]
-    D0 -- "否" --> D1{"L0 快速通道 (verification_mode=none)?"}
-    D1 -- "是" --> L0["折叠 pre_existing/nit · 拦截 low · 放行其余"]
-    D1 -- "否" --> D2{"scope=pre_existing 或 tier=nit?"}
-    D2 -- "是" --> FOLD["归入 folded_findings (默认折叠展示)"]
-    D2 -- "否" --> NEG["Phase 4 组织记忆注入: 负样本双索引 RAG (guard_signals 约束) + 仓库 REVIEW_RULES 上下文"]
-    NEG --> D3{"L2 全量 / high / security / blocking_security / solo_hunter?"}
-
-    D3 -- "否 (L1 常规 medium)" --> MA["Mode A: 异构单 Critic 批量核验 (证据截断时开放 ≤2 步 MCP)"]
-    MA --> MAR["漏 ID 重试 1 次 → 仍缺失标 needs_manual_check 折叠"]
-
-    D3 -- "是 (高危 / L2 / 独报)" --> MB["Mode B: 双异构 Critic 并发投票 (Seat#1 可达性/边界 vs Seat#2 影响度/去重)"]
-    MB --> V2{"投票结果"}
-    V2 -- "2 keep" --> K_B["mode_b_consensus 共识放行"]
-    V2 -- "2 drop / fold" --> DF_B["共识证伪丢弃 (含负样本抑制) 或 折叠"]
-    V2 -- "1:1 分歧" --> TB["Tie-Breaker 首席仲裁官 (附双方正反辩论理由 + 代码证据 + 负样本库)"]
-    TB --> K_TB["终裁保留 / 拦截 / 折叠 (异常则 Fail-Closed 标 needs_manual_check)"]
-```
-
-- **局部 `±8` 行豁免隔离（`_extract_local_exempt_snippet`）**：校验仓库 `EXEMPT` 规则时仅提取告警行上下 8 行局部代码片段，杜绝同文件其他 Hunk 的豁免标记跨函数误压高危漏洞；且 `blocking_security=True` 或 `deterministic=True` 告警永不走快捷豁免。
-- **负样本 + 仓库规则双注入**：进入 Critic 前，按候选告警批量检索全局 `knowledge_base/false_positive_patterns.md` 与目标仓库受信任 `pr_base_ref` 下的 `.code-review/false_positive_patterns.md`（`kb.match_negative_examples_for_candidates`），并注入涉及目录的仓库审查规范上下文（上限 `2400` 字符）。
-- **按需 MCP 核验 & 跨文件反向证据重构**：仅在 `solo_hunter=True` 或证据截断时为 Critic 开放最多 `max_verify_steps=2` 步只读 MCP 工具；针对未改动上游调用方告警自动反向挂载被调变更文件的 Diff 与调用点上下文。
-
-#### Node 9：`finding_lifecycle`（Phase 3 核心新增节点）
-对应 [graph.py](src/code_review_agent/agent/graph.py) 的 `finding_lifecycle_node` 与 [lifecycle.py](src/code_review_agent/agent/lifecycle.py)，承担全 PR 告警状态机收敛：
-1. **稳定指纹与跨文件对端注入**：调用 `enrich_findings_with_identity` 为每条 Verified / Folded 告警补齐所属 AST 符号 `symbol`、标准根因 `normalized_root_cause`、跨文件关联对端 `related_files` 与指纹 `finding_id`。
-2. **`/dismiss` 授权与防自审护栏（`_can_apply_dismiss`）**：合并历史已豁免与本轮新收到的 `/dismiss` 指令；若目标为阻断级安全漏洞且操作人等于 `pr_author`（且 `allow_author_self_dismiss_security=False`），**拒绝豁免**并记入 `rejected_dismiss_directives` 与 `recheck_note`，保持阻断。
-3. **遗留 `open_findings` 七分支精确收敛**：
-   - `3a` 命中合法 `/dismiss` → 迁入 `dismissed_findings`；
-   - `3b` `same_sha_recheck` 模式 → 零 Token 直接延续 `open`；
-   - `3c` 本轮扫描再次检出同根因缺陷（`findings_match_same_issue`）→ 延续原 `finding_id`、`first_seen_sha`、`thread_id`/`comment_id`，杜绝重复行内评论；
-   - `3d` `full` / `full_fallback_force_push` 且未重现 → 自动消警（`auto_resolved=True`）；
-   - `3e` 增量模式下原文件已删除 → 零 Token 自动消警；
-   - `3f` 增量模式下主文件及全部 `related_files` 均未修改 → 零 Token 延续 `open`（彻底杜绝推无关文件绕过门禁）；
-   - `3g` 增量模式下主文件或跨文件对端已修改且未重报 → 调用 `reverify_open_finding` 执行三通道轻量复核（见第 5.1 节），确认实质修复则自动消警，否则平移更新行号并延续 `open`。
-4. **门禁评估、3 轮自动修复熔断与状态落盘**：执行 `evaluate_gate_policy` 与 `evaluate_autofix_circuit_breaker`（`MAX_REVIEW_FIX_ROUNDS = 3`；本地 Hook 切换到新基准 Commit 且无原阻断延续时自动归零），生成压缩版 `lifecycle_state`（含最近 50 条 `resolved_findings`），并向 `ReviewTracer` 上报增量 Token 节省率与业务护栏快照。
-
-#### Node 10：`pr_explainer`
-对应 [explainer.py](src/code_review_agent/agent/explainer.py)：复用 `touched_symbols` 与 `cross_file_refs` 构建 `blast_radius`、`intent_summary` 与最多 3 条 `review_focus` 人工审批焦点，默认零 Token 确定性合成（`enable_llm_explainer=False`）。
+### 7.3 运行记录
+- `run_id`、PR、`head_sha`、模式。
+- 模型版本与提示词版本。
+- 风险档位、预算使用情况。
+- 覆盖情况：已审查与未审查的文件和区域，以及未审查的原因（超时、预算降级、不支持的语言等）；未审查部分累计为覆盖欠账，供增量 push 判断是否可以折叠（§6.7）。
+- 各阶段的输出摘要。
 
 ---
 
-## 4. 核心支撑模块实现细节
+## 8. 状态与持久化
 
-### 4.1 6 角色异构模型路由与采纳率自适应调优（[router.py](src/code_review_agent/llm/router.py)）
+状态只有两类：
 
-- **6 角色端点抽象（`ModelEndpoint`）**：
-  - `hunter_primary`、`hunter_secondary`（Phase 2 Mode C，未单独配置时自动复用异构 `critic_primary`）、`critic_primary`、`critic_secondary`、`tie_breaker`、**`incremental_recheck`**（Phase 3 增量消警专用轻量路由，未单独配置时优先复用 `fast_llm_model` / `critic_primary`）。
-- **三重家族识别（`infer_provider_family`）**：显式 `*_PROVIDER` → `vendor/` 前缀映射 → 模型名特征匹配 → `base_url` 域名特征匹配。
-- **动态选角与防同源碰撞（`select_heterogeneous_critic_role`）**：核验前自动规避与产出该告警的 Hunter 同源的端点。
-- **Phase 4 按线上采纳率动态自适应调优（`_apply_adaptive_acceptance_tuning`）**：
-  - 当 `enable_adaptive_routing=True` 时，启动阶段自动加载 `feedback/model_performance.json`，按公式 $\text{quality\_score} = \text{finding\_acceptance\_rate} - 0.5 \times \text{fp\_dismiss\_rate}$ 评估各模型历史表现；
-  - 仅在样本数 `>= 5` 且得分增益 `>= 0.08` 时触发调整：若 `hunter_secondary` 显著优于 `hunter_primary`，在严格守住 `hunter_primary.provider != critic_primary.provider` 红线的前提下晋升主力（必要时成对旋转 `critic_primary <-> critic_secondary`）；仅当存在独立 `critic_quality_score` 指标时才单独调整 Critic 主副角色，避免用 Hunter 采纳率误调 Critic。
-- **降级链路与参数自愈**：`ROLE_FALLBACK_ORDER` 自动故障转移 + 单 Provider 退避重试（`same_endpoint_retries=1`）+ 针对不支持自定义 `temperature` / `response_format` 模型的进程级参数自动剥离黑名单。
+| 类别 | 内容 | 存放位置 | 丢失时 |
+| :--- | :--- | :--- | :--- |
+| **线程**（身份与状态） | bot 评论线程、finding 快照（写在 bot 评论正文中）、resolved 标记与 `resolvedBy`、`/dismiss` 回复（§7.2） | GitHub | 评论被删就视为该线程不存在，下次审查可能重新发现该问题 |
+| **缓存** | `last_reviewed_sha`、覆盖记录与覆盖欠账、运行记录摘要 | Check Run `output` 或 CI artifact，按部署形态选择 | 做一次全量审查 + 全量对账，只多花 token；覆盖记录按"未覆盖"处理 |
 
-### 4.2 MCP 客户端桥与三大 MCP Server
-
-#### (1) `MCPToolHub`（[mcp_bridge.py](src/code_review_agent/agent/mcp_bridge.py)）
-- 使用 `AsyncExitStack` 原子管理 `git`、`code_intel`、`static_analysis` 三个 `stdio` 子进程生命周期；
-- OpenAI Function Calling Schema 隐藏 `repo_path` 并由服务端强制注入，杜绝 Prompt 注入路径穿越；
-- 全局 `20.0s` RPC 超时、`8000` 字符输出截断、最大 `512` 项 PR 级内存缓存 + `_inflight` Single-Flight 并发去重（返回 `copy.deepcopy`）。
-
-#### (2) `git-mcp`（[git_server.py](src/code_review_agent/mcp_servers/git_server.py)）
-- 提供 **8 个只读工具**：
-  - 采集与比对：`get_changed_files`（支持 `base..head`、`WORKTREE` 及 Phase 3 新增 **`STAGED`** 暂存区 `git diff --cached`）、`get_file_diff`、`get_recent_commits`；
-  - 上下文读取：`read_file_lines`、`read_diff_hunk_windows`（解析 `@@ -a,b +c,d @@` + AST 符号边界 + `merge_line_windows(gap_tolerance=8)` 动态窗口）；
-  - Phase 3 增量生命周期支撑：**`get_commit_status_changes`**（保留 `D` 删除与 `R` 重命名原路径）、**`resolve_commit_sha`**（解析完整 40 位 Commit SHA）、**`is_ancestor_commit`**（封装 `git merge-base --is-ancestor` 精准识别 Force-Push / Rebase）。
-- 所有路径经 `_resolve_safe_file()` 防越界校验，`subprocess.run(["git", ...])` 禁用 shell 并设 `15s` 超时。
-
-#### (3) `code-intel-mcp`（[code_intel_server.py](src/code_review_agent/mcp_servers/code_intel_server.py)）
-- 提供 3 个工具：`extract_file_symbols`、`find_symbol_definition`、`find_symbol_references`。
-- **Python + C/C++ 双语 AST**：基于 `tree-sitter-python` 与 `tree-sitter-cpp`，支持 C++ `namespace`、`class/struct` 定义体 vs 前置声明、`Class::method` 类外实现及 `.` / `::` 互查。
-- **大仓毫秒级倒排索引引擎（`_RepoSymbolIndex`）**：全局缓存最多 `16` 个仓库索引，按 `(st_mtime_ns, st_size)` 增量同步 `token_to_files` 倒排表，仅对命中候选文件惰性构建 AST；显式栈遍历跳过注释/字符串与定义名本身，引用上下文向上扩 8 行、向下扩 4 行。在 `1100+` 文件大仓基准测试中，单次 `find_symbol_references` P95 耗时 `< 30ms`（远优于 `< 300ms` 目标）。
-
-#### (4) `static-analysis-mcp`（[static_analysis_server.py](src/code_review_agent/mcp_servers/static_analysis_server.py)）
-- 暴露 `run_static_preflight`，串联 Python 内置 AST、Ruff、Bandit、Mypy、C/C++ 内置规则、Cppcheck、Clang-Tidy 与外部 SARIF v2.1.0，经 `_dedup_static_items` 合并 `<= 2` 行同类别多扫描器重复命中并拼接复合 `rule_id`。
-
-### 4.3 渐进式 Skill、仓库级规范发现与正/负样本双索引 Hybrid RAG
-
-#### (1) `SkillRegistry` 与仓库级规范发现（[loader.py](src/code_review_agent/skills/loader.py)）
-- **内置渐进式 Skill**：启动时仅解析 `skills/*.md` YAML Frontmatter，审查文件时按扩展名过滤 + `len(hits) * 2.0 + priority * 0.1` 惰性加载 Top-2 正文。
-- **Phase 4 仓库级 `REVIEW_RULES.md` / `CLAUDE.md` 就近自动发现（`discover_repo_review_rules` / `discover_pr_repo_rules`）**：
-  - **层级发现路径**：依次扫描仓库根候选（`.github/REVIEW_RULES.md`、`.claude/CLAUDE.md`、`CLAUDE.md`、`REVIEW_RULES.md`，`depth=0`）及沿目标文件各级父目录的 `CLAUDE.md` / `REVIEW_RULES.md`（`depth=1..N`）；
-  - **受信任 `base_ref` 防投毒读取**：在 PR/Commit 审查中严格通过 `git ls-tree -z <pr_base_ref>` + `git show` 从受信任基准对象库读取规则，**拒绝 Git 符号链接（mode `120000`）与未授信 PR 工作区篡改**；本地 `WORKTREE`/`STAGED` 模式则强制校验 `resolve().is_relative_to(repo_root)`；
-  - **结构化声明与双向层级覆盖（`_resolve_hierarchy_patterns`）**：支持 YAML Frontmatter（`forbidden_patterns` / `exempt_patterns` / `sensitive_paths`）及纯 Markdown 简写（`- FORBID: <token> => <说明>` / `- EXEMPT: <token> => <说明>`）；更深子目录的 `FORBID` 可覆盖上层 `EXEMPT`，反之亦然，同层级下专有 `REVIEW_RULES.md` 优先于通用 `CLAUDE.md`；
-  - **智能预算分配**：默认总预算 `3600` 字符，按 `(depth, is_review_rules)` 降序分配；对冗长 `CLAUDE.md` 优先提取含审查/安全/架构红线关键词的章节，并按 Git blob SHA 或 `(mtime_ns, size)` 缓存解析结果。
-
-#### (2) 正/负样本双索引 `HybridKnowledgeBase`（[knowledge_base.py](src/code_review_agent/rag/knowledge_base.py)）
-- **正/负样本物理与索引双隔离**：
-  - 正向子索引（`_pos_index`）：加载 `backend_standards.md`、`historical_bugs.md` 等，专供 Hunter 召回团队规范与历史线上故障；
-  - 负样本子索引（`_neg_index`）：加载以 `false_positive*` / `negative_*` 命名的文件（默认 [false_positive_patterns.md](knowledge_base/false_positive_patterns.md)）及目标仓库受信任 `base_ref` 下的 `.code-review/false_positive_patterns.md`，独立计算 IDF 互不稀释，专供 Critic 抑制已确认高频误报。
-- **双路混合检索核（`_HybridSubIndex`）**：代码感知分词（拆 `camelCase`/`snake_case` + 中文 Bigram）→ Okapi BM25（`k1=1.5, b=0.75`）+ 256 维 Blake2b 哈希 TF-IDF & 字符 3-gram（权重 `0.35`）余弦向量 → RRF（`RRF_K = 60`）融合重排（负样本检索对 `matched_root_cause` 额外加权 `+0.025`）。
-- **负样本安全前置条件校验（`evaluate_negative_pattern_suppression`）**：每条负样本通过 `<!-- cra-fp-meta: {...} -->` 携带 `guard_signals` 与 `unsafe_counter_signals`；校验时**主动剔除 Diff `-` 删除行**，仅当目标代码/跨文件上下文真实存在至少 1 个 `guard_signals`、不含任何 `unsafe_counter_signals`、且候选告警的根因集合是负样本根因的子集（防止吞掉复合独立真漏洞）时才执行抑制。支持 `reload()` 热刷新索引。
-
-### 4.4 全链路可观测性、增量省流与四大业务护栏（[tracer.py](src/code_review_agent/observability/tracer.py)）
-
-- **工程与成本维度**：记录 `node`、`llm`、`critic`、`mcp_tool` 四类 Span；内置 30+ 模型家族真实费率表（支持 `MODEL_PRICING_JSON` 覆盖）输出 `cost_by_model`；追踪 `model_agreement_rate`、`tie_breaker_rate`、`static_interception_rate`、`provider_fallback_count`、`parse_errors`、`dual_hunter_files_count`、`semantic_merged_count`。
-- **Phase 3 增量与生命周期维度**：记录 `review_mode`、`baseline_full_tokens`、`incremental_token_savings_ratio`、`incremental_recheck_count`、`auto_resolved_count`、`dismissed_count`、`carried_over_count`、`cumulative_resolved_count`、`fix_round`、`circuit_breaker_tripped`。
-- **Phase 4 四大业务结果护栏 KPI 与周度观测看板（`aggregate_guardrail_metrics` + `render_guardrail_weekly_report`）**：
-
-| 业务护栏指标 | 字段名 | 计算口径 | 目标 SLO |
-| :--- | :--- | :--- | :---: |
-| **告警采纳修复率** | `finding_acceptance_rate` | `accepted_fixed / (accepted_fixed + dismissed_fp + unfixed_open)` | `>= 70.0%` |
-| **开发者误报豁免率** | `fp_dismiss_rate` | `dismissed_fp / (accepted_fixed + dismissed_fp + unfixed_open)` | `<= 15.0%` |
-| **增量提交自动消警率** | `auto_resolved_rate` | `auto_resolved / followup_candidates` | `>= 60.0%` |
-| **审查放行逃逸 Revert 率** | `escaped_revert_rate` | `escaped_revert_prs / passed_merged_prs` | `<= 2.0%` |
-
-- **多源去重聚合与 Langfuse 双写**：优先消费 `feedback/pr_outcomes.jsonl`（自动过滤非审查 PR 与二次 Revert PR），无终态账本时按 `(repo, pr)` 会话对本地 `traces/trace_*.json` 聚合去重兜底，并按模块前缀（`extract_hotspot_module_prefix`，剔除 `src`/`app`/`lib` 等泛化源码根）输出 **分周 ISO 趋势、分模型采纳率质量榜单与 Revert 路径热点**；配置 Langfuse 后自动通过 `trace.score()` 上报五大核心指标。
+- **门禁不依赖存储**：Check 结论每次从线程现状重算（§6.7），缓存丢失不会让门禁变松，因此不需要重建流程，也不需要外部数据库。
+- **对写权限成员的操作不做防御**：有写权限的人可以编辑或删除 bot 评论、手动关闭线程。这些都是人的操作，由 GitHub 记录和审计，bot 不检测、不重发、不重开（见 §3 防御范围）。
+- **Check Run 的用途**：展示门禁结论和摘要，可顺带存放缓存。
+- **并发**：见 §6.1。
+- **幂等**：发布操作以 finding 或线程锚点去重，运行中断后重跑不会重复发评论。
 
 ---
 
-## 5. Phase 3：持续增量审查、GitHub 深度集成与 Shift-Left 闭环
+## 9. 失败处理与降级
 
-### 5.1 稳定指纹、行号平移与跨 Commit 自动消警（[lifecycle.py](src/code_review_agent/agent/lifecycle.py)）
-
-1. **稳定 Finding 指纹**：
-   $$\text{finding\_id} = \text{cra-}\operatorname{sha256}(\text{file} \mid \text{symbol} \mid \text{category} \mid \text{normalized\_root\_cause})_{[:16]}$$
-   依赖 AST 函数限定名与 21 类标准缺陷概念簇（次选确定性 `rule_id` 或代码标识符），而非易变行号与 LLM 措辞，确保上方增删代码后指纹恒定且能区分同函数内不同独立缺陷。
-2. **Unified Diff 行号精确平移（`translate_line_across_diff`）**：逐 Hunk 换算旧行号在最新提交中的偏移位置与是否被直接修改/删除，解决顶层 `<module>` 代码大幅下移后脱离旧读取窗口的问题。
-3. **跨文件联动复核（`extract_related_files`）**：自动从跨文件契约告警的 `evidence` / `cross_file_refs` 提取对端调用方/定义方路径（最多 8 个），当仅修改对端文件（如修复调用方元组解包或 C++ 调用前长度校验）时同样触发增量复核并精准消警。
-4. **遗留告警三通道复核（`reverify_open_finding`）**：
-   - **通道 1（零 Token 确定性静态快检）**：对非跨文件 `deterministic=True` 告警（且非缺失外部 SARIF 的纯 SARIF 告警），对所属函数或全文范围重跑 `static_analysis__run_static_preflight`，原 `rule_id` 消失即 0 Token 消警；
-   - **通道 2（Mock 确定性复核）**：内置 14 类安全/并发/可靠性模式与跨文件元组元数/C++ 长度上下界契约校验器；
-   - **通道 3（`incremental_recheck` 轻量异构模型单轮复核）**：向轻量异构模型提供旧告警、主文件及跨文件对端增量 Diff 与最新代码窗口，单轮输出 `{"resolved", "updated_line", "reason"}`（JSON 解析失败则保守保留，遵循 Fail-Closed）。
-
-### 5.2 GitHub PR 全生命周期联动（[github_pr.py](src/code_review_agent/integrations/github_pr.py)）
-
-```mermaid
-sequenceDiagram
-    participant Dev as 开发者 / PR Event
-    participant CI as GitHub Actions (ai-review)
-    participant CLI as Code Review Agent CLI
-    participant GH as GitHub REST v3 / GraphQL v4
-
-    Dev->>CI: 1. PR opened / synchronize / `/dismiss` comment
-    CI->>CLI: 隔离检出可信 _agent (base) + 待审 target_repo (head)
-    CLI->>GH: fetch_pr_context_before_review (拉取 Summary 隐藏状态块 + 授权 /dismiss + 已有行内锚点)
-    CLI->>CLI: 运行 10 节点状态机 (增量 Diff / 交叉审验 / finding_lifecycle)
-    CLI->>GH: 1) post_inline_review (RIGHT 行映射 + ±5 吸附 + 422 降级，仅发新增项)
-    CLI->>GH: 2) auto_resolve_threads (回复确认说明 + GraphQL resolveReviewThread)
-    CLI->>GH: 3) upsert_summary_comment (按 <!-- code-review-agent-summary --> 幂等 PATCH)
-    CLI->>GH: 4) sync_labels_and_reviewers (risk:low/medium/high + L2 请求 CODEOWNERS)
-    CLI->>GH: 5) publish_check_run (AI Code Review Gate + 最多 50 条行级 Annotations)
-    CLI->>CLI: 落盘 feedback/dismissed_findings.jsonl + 退出码 (0 通过 / 2 门禁阻断 / 3 熔断)
-```
-
-- **精准行内评论与 422 防护**：`parse_pr_diff_commentable_lines` 提取 PR Diff 右侧合法行集；`map_finding_to_inline_location` 支持精确匹配与 `<= 5` 行邻近吸附（附注原根因行号）；Hunk 外的跨文件告警自动归入 Review 顶层正文，遇到 HTTP 422 自动降级为摘要评论确保零丢漏；每条行内评论内嵌 `<!-- cra-finding-id: cra-... -->` 锚点防止增量 Push 重复刷屏。
-- **单条滚动 Summary 与状态双通道持久化**：通过 `<!-- code-review-agent-summary -->` 幂等 `PATCH` 就地刷新，正文末尾内嵌压缩 JSON 状态块 `<!-- code-review-agent-state ... -->`，并支持 `--state-file` 本地/Artifact 同步落盘。
-- **`/dismiss` 权限校验**：仅采信 `OWNER` / `MEMBER` / `COLLABORATOR`（`TRUSTED_DISMISS_ASSOCIATIONS`）发表的 `/dismiss [<finding_id>] <原因>` 指令；叠加 `finding_lifecycle` 的防 PR 作者自审阻断级安全漏洞校验。
-- **治理与降级**：`resolve_pr_governance_actions` 自动清理过期风险标签、过滤 PR 作者本人与邮箱格式的 `CODEOWNERS` 后请求 `@user` 与 `@org/team-slug`；若 Fork PR 无 `checks:write` 权限（401/403），Check Run 优雅降级并由 CLI 非零退出码保障门禁。
-- **终态反馈采集（`collect_pr_terminal_feedback`）**：在 PR 合并关闭时统计 `accepted_fixed_count`、`auto_resolved_count`、`dismissed_fp_count`、`unfixed_open_count`、`by_model` 分模型战绩、`touched_files` 全量变更文件，并扫描近期已合并 PR 检测精准匹配的线上 `Revert` 回滚（按 PR 号、8 位 `merge_commit_sha` 或精确标题匹配，过滤二次 Revert），写入 `feedback/pr_outcomes.jsonl`。
-
-### 5.3 开发期 Shift-Left Hook 与 Auto-Fix 轮次熔断
-
-- **三种开发期接入模式**（[install-hooks.sh](scripts/install-hooks.sh)、[.pre-commit-hooks.yaml](.pre-commit-hooks.yaml)、[cli.py](src/code_review_agent/cli.py)）：
-  - `--hook-mode pre-commit`：默认 `--base STAGED --fail-on blocking`，仅审查暂存区改动，毫秒级静态前置 + Fresh Context 拦截；支持 `SKIP_AI_REVIEW=1` 紧急逃生。
-  - `--hook-mode pre-push`：默认对比上游跟踪分支 `@{u}..HEAD`，自动持久化状态至 `.git/cra_pre_push_state.json`，实现本地跨 Commit 增量消警。
-  - `--hook-mode claude-code`：默认 `--base WORKTREE --fail-on blocking`，将人类日志全部重定向至 `stderr`，在 `stdout` 输出纯净 Claude Code Stop Hook JSON 控制协议。
-- **Auto-Fix 熔断护栏（`MAX_REVIEW_FIX_ROUNDS = 3`）**：
-  - 第 `1..2` 轮未收敛：CLI 常规模式返回 `exit_code = 2`，Claude Code Hook 模式返回 `{"decision": "block", "continue": true, ...}` 驱动 Agent 继续修复；
-  - 第 `3` 轮仍存在未决阻断项：**触发熔断**，CLI 返回 `exit_code = 3` 并在 Markdown 顶部输出 `[!CAUTION]` 人工重构指引；Claude Code Hook 模式返回 `{"decision": "approve", "continue": false, "circuit_breaker_tripped": true, "stopReason": "..."}`，强制终止失控循环（防 Anthropic 一夜 50+ 轮 Runaway Loop）。
+| 场景 | 行为 |
+| :--- | :--- |
+| 模型调用失败或超时 | 重试一次；仍失败则把该部分标为"未审查"，Check 结论按 §6.7 未审查结论策略输出（若已有未解决的阻断线程，仍为 `failure`） |
+| CI 缺少模型密钥（包括 Fork PR） | 附"未审查：缺少凭证"，Check 结论按 §6.7 未审查结论策略输出（高安全仓库不得为可通过的结论）；不得使用任何 Mock 结果 |
+| 超出 token 预算 | 按预先定义的顺序降级：先减少探索步数，再收窄关注点；在 Summary 中标注实际覆盖范围 |
+| 不支持的语言 | 列入"未审查"清单；如果整个 PR 都不支持，Check 为 `neutral`（按设计不审） |
+| 缓存丢失或读取失败 | 全量审查 + 全量对账；门禁不受影响（§8） |
+| 等待既有 CI 的 SARIF | 开启 T1 阻断的仓库：SARIF 到达前 Check 保持 `in_progress`，到达后补做 T1 评估；静态 CI 失败或超过上限仍无结果时按"部分未审查"处理。未开启 T1 阻断的仓库：超时后在 Summary 标注"静态结果缺失"（§6.2、§6.7） |
+| Fork PR | 默认输出"未审查"；维护者加标签后触发审查（§6.7） |
+| 验证者输出缺失或格式错误 | 记为 `uncertain`，不丢弃 |
+| 发布 API 失败（如该行不可评论） | 降级到 Summary；阻断项改用文件级评论，保证有线程（§6.7） |
 
 ---
 
-## 6. Phase 4：组织记忆、闭环数据飞轮与自适应校准
+## 10. 组织记忆
 
-```mermaid
-flowchart LR
-    subgraph Online["线上研发与 PR 终态"]
-        D["/dismiss 误报评论 (dismissed_findings.jsonl)"]
-        R["Git Revert 故障回滚 (Revert commits / PRs)"]
-        O["已合并 PR 终态账本 (pr_outcomes.jsonl & traces/)"]
-    end
-
-    subgraph Flywheel["Phase 4 数据飞轮管线 (feedback/flywheel.py)"]
-        SNAP["1. 内存快照备份 (KB / Eval / JSONL / Skills)"]
-        DI["2a. dismiss_ingestor.py (三分类审核 + 守护信号提炼)"]
-        RA["2b. revert_analyzer.py (原快照还原 + 根因复盘)"]
-        GATE["3. 回归评测发版门禁 (Recall>=95% · Prec>=85% · CleanFPR<=5%)"]
-        RB["未达红线: 原子回滚 (exit_code=2)"]
-        REL["通过门禁: 签发 release_manifest.json (SHA-256)"]
-    end
-
-    subgraph Memory["演进后的组织记忆与自适应策略"]
-        FPKB["false_positive_patterns.md + Clean Trap 用例"]
-        HBKB["historical_bugs.md + Bug 回归用例 (+可选 Skills)"]
-        MP["model_performance.json -> ModelRouter 主力晋升"]
-        RCAL["revert_calibration.json -> RiskClassifier 热点升 L2 & 阈值收紧"]
-        DASH["guardrail_weekly_report.md (四大业务护栏周报)"]
-    end
-
-    D --> SNAP
-    R --> SNAP
-    O --> SNAP
-    SNAP --> DI
-    SNAP --> RA
-    DI --> FPKB
-    RA --> HBKB
-    FPKB --> GATE
-    HBKB --> GATE
-    GATE -- "失败" --> RB
-    GATE -- "通过" --> REL
-    REL --> MP
-    REL --> RCAL
-    REL --> DASH
-```
-
-### 6.1 Dismiss 误报审核与负样本入库（[dismiss_ingestor.py](src/code_review_agent/feedback/dismiss_ingestor.py)）
-- **三分类理由门控（`audit_dismiss_record`）**：
-  - `rejected_low_quality`：拦截过短（`< 6` 字符）或 `ok`/`lgtm`/`ignore`/`人工豁免` 等占位敷衍词，或无法提取任何有效安全守护信号的记录；
-  - `deferred_risk`：拦截包含 `fix later`/`next sprint`/`tech debt`/`下期`/`先合入`/`紧急上线` 等业务延期接受风险的记录（真问题绝不污染误报库）；
-  - `confirmed_fp`：仅批准具备明确安全前置依据的真误报入库。
-- **危险信号防污染过滤**：提炼 `guard_signals` 时通过 `HAZARDOUS_NON_GUARD_TOKENS` 拒绝将 `verify_signature`/`unlocked`/`shell`/`eval`/`pickle` 等危险 Sink 误当作安全守护信号，并按根因自动推导默认 `unsafe_counter_signals`。
-- **留出集不可变保护（`_assert_not_locked_dataset`）**：写入评测集前强制检查同目录 `.lock` 文件，严禁向留出集（[holdout.json](eval/holdout.json)）自动回流样本。
-
-### 6.2 Git `Revert` 漏报回溯管线（[revert_analyzer.py](src/code_review_agent/feedback/revert_analyzer.py)）
-- **精准识别真实故障回滚（`scan_git_revert_commits`）**：扫描 Git 历史解析 `This reverts commit <sha>.` 与标题匹配，自动剔除 `Revert "Revert ..."` / `Reapply ...` 等二次回滚及原提交本身就是 Revert 的记录；
-- **缺陷现场还原与复盘**：通过 `git diff orig_sha~1..orig_sha` 与 `git show` 还原前后代码快照，交由 Real LLM（或离线确定性 AST/Diff 分析器）产出 `RevertPostmortem`（根因机理、漏检原因、审查要点与关键词）；
-- **四路幂等沉淀**：自动递增编号追加至 `knowledge_base/historical_bugs.md`（带 `cra-revert-meta` 防重）、可选追加检查要点至对应领域 `skills/*.md`、追加 Bug 回归用例至 `eval/dataset.json`、落盘 `feedback/revert_events.jsonl` 并联动回标 `feedback/pr_outcomes.jsonl` 中已放行 PR 的 `escaped_revert = True`。
-
-### 6.3 闭环飞轮编排与原子回滚（[flywheel.py](src/code_review_agent/feedback/flywheel.py)）
-- 串联「GitHub 终态拉取 → 内存快照（`false_positive_patterns.md`、`historical_bugs.md`、`dataset.json`、`revert_events.jsonl`、`pr_outcomes.jsonl` 及全部 `skills/*.md`）→ Dismiss 审核入库 → Revert 扫描回溯 → 多变体回归评测门禁 → 自适应校准落盘与发版」；
-- 回归门禁默认红线：`Recall >= 95%`、`Precision >= 85%`、`Clean PR FPR <= 5%`。一旦任一指标退化，立即从内存快照**原子恢复全部已修改文件并删除本次新建的 Skill 文件**，返回 `promoted=False, rolled_back=True` 与非零退出码 `2`，阻断坏规则上线；通过则输出带各产物 SHA-256 校验值的 `release_manifest.json`、`model_performance.json`、`revert_calibration.json` 与 `guardrail_weekly_report.md`。
-
-### 6.4 线上反馈自适应校准闭环
-- **路由侧（[router.py](src/code_review_agent/llm/router.py)）**：`ModelRouter` 消费 `feedback/model_performance.json`，按线上采纳率与误报率综合分动态晋升最优主力模型，同时严守异构审验边界。
-- **风险侧（[risk_classifier.py](src/code_review_agent/agent/risk_classifier.py)）**：`calibrate_risk_policy_from_feedback` 消费 `feedback/revert_calibration.json`（或实时账本）：
-  - 凡逃逸 Revert 次数 `>= 2` 或（`>= 1` 且模块 Revert 率 `>= 10%`）的非泛化业务目录前缀（屏蔽 `src/`/`app/`/`lib/` 等顶层根），自动晋升为 `L2` 敏感路径；
-  - 若全局 `escaped_revert_rate > 2%`（突破 SLO），自动收紧风险阈值：单文件 L2 阈值 `150 → 100` 行、PR 级 L2 阈值 `300 → 200` 行 / `8 → 5` 文件、L0 快速通道上限 `8 → 4` 行。
+- **仓库规则**：从受信任基线读取，按层级合并；修改规则文件需要规则 owner 审批。
+- **团队知识**（编码规范、历史事故）：规模小时直接放入上下文；超过阈值（TBD）后再引入检索。
+- **负样本**（已知误报模式）：
+  - 只能通过人工审核的 PR 加入；
+  - 必须限定作用域（仓库、路径、规则类型），并设置过期或复审日期；
+  - 作为验证者的参考指导，而不是硬性抑制规则；
+  - 不适用于 T1/T2 以及阻断级安全类告警，这类误报应通过修正规则或在代码中显式标注来处理。
+- **检查清单（skills）**：按关注点组织，与审查者一一对应。
 
 ---
 
-## 7. 配置项、CLI 与 CI/CD 集成
+## 11. 反馈与学习
 
-### 7.1 核心配置开关（[config.py](src/code_review_agent/config.py)）
+### 11.1 信号
+- **线程结局**：修复后解决；以误报为由豁免；豁免但接受风险；人工直接关闭（无理由）；无响应。
+- **`/dismiss` 理由**：结构化选项（误报 / 接受风险 / 延期修复 / 其他）加自由文本。
+- **合并后事件**：revert、线上事故。这是弱信号，需要人工归因。
 
-| 阶段 | 配置项 / 环境变量 | 代码默认值 | 说明 |
-| :---: | :--- | :---: | :--- |
-| **基础 / P1** | `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `LLM_MODEL` / `FAST_LLM_MODEL` | `None` / `None` / `gpt-4o-mini` / `None` | 默认主/轻量模型配置；所有角色 Key 均为空时自动进入确定性 `Mock` 模式 |
-| **P1–P3** | `HUNTER_PRIMARY_*` / `HUNTER_SECONDARY_*` / `CRITIC_PRIMARY_*` / `CRITIC_SECONDARY_*` / `TIE_BREAKER_*` / `INCREMENTAL_RECHECK_*` | 按角色继承/复用 | 6 角色独立 `MODEL`、`API_KEY`、`BASE_URL`、`PROVIDER` 覆盖 |
-| **基础 / P1** | `CONFIDENCE_THRESHOLD` / `MAX_EXPLORE_STEPS` / `MAX_VERIFY_STEPS` / `MAX_CONCURRENCY` / `LLM_TIMEOUT_SECONDS` / `HUNK_CONTEXT_LINES` | `0.75` / `4` / `2` / `4` / `45.0` / `30` | L1 置信度门限、探索/核验步数、并发度、超时与动态 Hunk 上下文行数 |
-| **P1** | `ENABLE_CRITIC` / `ENABLE_CROSS_MODEL` / `ENABLE_RISK_ROUTING` / `ENABLE_DYNAMIC_HUNK` / `ENABLE_PR_EXPLAINER` / `ENABLE_LLM_EXPLAINER` | 均为 `true`（仅 `LLM_EXPLAINER` 为 `false`） | Phase 1 核心能力开关（支持消融独立启停） |
-| **P2** | `ENABLE_DUAL_HUNTER` / `ENABLE_SEMANTIC_DEDUP` / `ENABLE_SECURITY_PASS` / `ENABLE_CROSS_FILE_SYNTH` / `ENABLE_STATIC_PREFLIGHT` / `SARIF_REPORT_PATH` | 均为 `true` / `None` | Phase 2 五大核心能力开关与外部 SARIF v2.1.0 路径 |
-| **P3** | `ENABLE_INCREMENTAL_REVIEW` / `FAIL_ON` / `MAX_REVIEW_FIX_ROUNDS` / `ALLOW_AUTHOR_SELF_DISMISS_SECURITY` | `true` / `none` / `3` / `false` | 跨 Commit 增量开关、阻断门禁策略（`blocking`/`security`/`none`）、自动修复熔断上限、是否允许作者自审安全豁免 |
-| **P3** | `GITHUB_TOKEN` / `GITHUB_REPOSITORY` / `GITHUB_API_URL` | `None` / `None` / `https://api.github.com` | GitHub REST v3 & GraphQL v4 集成凭证与端点 |
-| **P4** | `ENABLE_REPO_RULES` / `ENABLE_NEGATIVE_EXAMPLES` / `ENABLE_ADAPTIVE_ROUTING` / `ENABLE_REVERT_CALIBRATION` | 均为 `true` | Phase 4 仓库规范发现、负样本抑制、按采纳率自适应路由与按 Revert 率阈值校准开关 |
-| **观测** | `SENSITIVE_PATH_PATTERNS` / `MODEL_PRICING_JSON` / `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST` | 29 类默认 / 内置表 / `None` | 自定义敏感路径、自定义费率表与 Langfuse 全链路及业务 Score 上报 |
+### 11.2 标注
+- 定期抽样，由人工裁定真阳性或假阳性。豁免不等于误报。
 
-### 7.2 CLI、飞轮与周报命令行入口
+### 11.3 学习产出
+全部以 PR 形式提出，由人审核：
+- 负样本候选；
+- 检查清单补充；
+- 规则调整建议；
+- 新的评测用例候选。
 
-- **主审查与 GitHub 门禁同步 CLI**（[cli.py](src/code_review_agent/cli.py) / `code-review-agent`）：
-  ```bash
-  # 1) CI PR 增量审查 + 行内评论 + 自动消警 + Check Run 阻断门禁
-  uv run python -m code_review_agent.cli target_repo \
-    --base "$BASE_SHA" --head "$HEAD_SHA" \
-    --github-pr 42 --sync-github --fail-on blocking \
-    --sarif preflight.sarif \
-    --state-file .cra_review_state.json \
-    --output-md review_report.md --output-json review_report.json
-
-  # 2) 本地开发期 Shift-Left 自检（STAGED / WORKTREE / 人工豁免 / 自动修复轮次）
-  uv run python -m code_review_agent.cli . --hook-mode pre-commit
-  uv run python -m code_review_agent.cli . --base WORKTREE --dismiss "cra-a1b2c3d4:网关已统一验签" --auto-fix-round
-
-  # 3) PR 合并关闭后采集终态业务反馈并输出护栏周报
-  uv run python -m code_review_agent.cli . --mock --base HEAD --head HEAD \
-    --github-pr 42 --collect-pr-feedback --guardrail-report guardrail_weekly_report.md
-  ```
-- **Phase 4 闭环数据飞轮 CLI**（[flywheel.py](src/code_review_agent/feedback/flywheel.py)）：
-  ```bash
-  uv run python -m code_review_agent.feedback.flywheel \
-    --repo /path/to/target_repo --dataset eval/dataset.json \
-    --github-repo owner/repo --github-prs 41,42 --output-dir feedback
-  ```
-- **独立业务护栏周报 CLI**（[tracer.py](src/code_review_agent/observability/tracer.py)）：
-  ```bash
-  uv run python -m code_review_agent.observability.tracer \
-    --traces-dir traces --feedback-dir feedback \
-    --output-md eval/phase4_guardrail_dashboard.md
-  ```
-
-### 7.3 GitHub Actions 三 Job 工程流水线（[.github/workflows/ai-code-review.yml](.github/workflows/ai-code-review.yml)）
-
-1. **Job 1 — `ai-review`（`AI Code Review Gate`）**：
-   - 触发于 `pull_request`（`opened` / `synchronize` / `reopened`）及携带 `/dismiss` 且 `author_association ∈ {OWNER, MEMBER, COLLABORATOR}` 的 `pull_request_review_comment` / `issue_comment`（自动屏蔽 `[bot]` 防死循环）；
-   - **可信代码隔离检出**：将 Agent 自身从受信任 `base.sha` 检出到 `_agent/`，将待审 PR 代码检出到隔离目录 `target_repo/`（`fetch-depth: 0` 且 `persist-credentials: false`），杜绝恶意 PR 通过篡改 Agent 代码窃取 Secrets 或绕过审查；
-   - 运行可选 Semgrep SARIF → 执行 CLI `--sync-github --fail-on blocking` → 写入 `GITHUB_STEP_SUMMARY` 并上传 `.cra_review_state.json`、`review_report.json` 与 `dismissed_findings.jsonl` Artifact。
-2. **Job 2 — `collect-pr-feedback`**：触发于 `pull_request.closed` 且 `merged == true`，从受信任基线运行 `--collect-pr-feedback --guardrail-report`，采集终态采纳/误报/逃逸 Revert 账本并归档 `pr_outcomes.jsonl`。
-3. **Job 3 — `data-flywheel`**：按每周一 `0 2 * * 1`（`schedule`）或 `workflow_dispatch` 定时执行 `code_review_agent.feedback.flywheel`，扫描全量历史 Revert 与 Dismiss 反馈，过回归门禁后产出周度护栏看板、`release_manifest.json` 与自适应校准配置。
+### 11.4 明确不做的事
+- **不自动调整模型路由**：没有随机分配，观察性数据得不出因果结论。如需比较模型，用 A/B 分流。
+- **不自动改风险阈值**：只输出报告和建议。
+- **反馈不直接写入**评测集或留出集。
 
 ---
 
-## 8. 安全边界与工程容错护栏矩阵
+## 12. 评测体系
 
-| 风险 / 失效场景 | 对应防护机制 | 实现位置 |
+### 12.1 数据集
+- **来源**：真实历史 PR。缺陷 PR 通过 bugfix / revert commit 回溯到引入它的 PR；干净 PR 随机抽样。初始建议规模 ≥ 100 个（TBD），覆盖所有支持的语言和关注点。
+- **标注不完备性与防污染**：回溯得到的缺陷 PR 仅保证标注了"事后被修复的那一个 bug"，不能假定不存在其他真实缺陷；离线评测中未命中已知标签的额外告警，须经人工抽样裁定后才计入精确率。若使用开源仓库样本，应优先选取模型知识截止日期之后的 PR 或私有仓库样本，避免数据污染。
+- **合成用例**：只用于功能和回归测试，不用于报告效果。
+- **留出集**：一次性构建后封存，只在里程碑评估时使用。任何基于留出集结果做的设计调整，都要求之后构建新的留出集。
+- **隔离**：编写知识库和检查清单的人不接触留出集内容。
+
+### 12.2 实验方法
+- **核心架构对照**："4 个关注点审查者 vs 1 个通用强模型（带结构化检查清单）看全 PR"的召回、精确率与成本对比；以及 Prompt Prefix Caching 的成本/时延收益。
+- **逐组件 leave-one-out 消融**：各关注点审查者、验证者、异构验证、负样本、风险预算。
+- **多次重复**：报告均值与置信区间。
+- **版本固定**：固定模型版本与提示词版本，任何版本变更都要跑回归。
+
+### 12.3 测试分层
+
+| 层次 | 用途 | 说明 |
 | :--- | :--- | :--- |
-| Prompt 注入诱导读取仓库外敏感文件 | OpenAI Schema 隐藏 `repo_path` + 服务端强制注入 + `_resolve_safe_file` 父目录越界拦截 | `mcp_bridge.py`, `git_server.py`, `code_intel_server.py` |
-| 恶意 PR 篡改 CI 审查脚本或 `REVIEW_RULES.md` 投毒豁免 | Actions 分离检出可信 `_agent` (`base.sha`) 与待审 `target_repo` (`head.sha`)；仓库规范与仓内负样本强制通过 `git ls-tree`/`git show` 从 `pr_base_ref` 读取并拒绝符号链接 (`120000`)；修改规则文件强制升 `L2` | `ai-code-review.yml`, `loader.py`, `knowledge_base.py`, `graph.py` |
-| 同文件无关 Hunk 的 `EXEMPT` 跨函数误压高危漏洞 | `_extract_local_exempt_snippet` 严格限定告警行 `±8` 行局部窗口；`blocking_security` 与 `deterministic` 告警永不走快捷豁免 | `graph.py` (`verifier_node`) |
-| 负样本库误杀真实裸奔漏洞或吞掉复合独立缺陷 | `evaluate_negative_pattern_suppression` 剔除 `-` 删除行、强校验 `guard_signals` 存在且无 `unsafe_counter_signals`、并校验候选根因集合为负样本子集 | `knowledge_base.py` |
-| PR 作者自审 `/dismiss` 绕过安全阻断或无权限路人刷指令 | GitHub Actions 与客户端双层校验 `OWNER/MEMBER/COLLABORATOR`；阻断级安全漏洞默认禁止 PR 作者本人自审豁免（`allow_author_self_dismiss_security=False`） | `ai-code-review.yml`, `github_pr.py`, `graph.py` |
-| 开发者推送无关 Commit 或 Force-Push 绕过未决门禁 | `is_ancestor_commit` 识别 Force-Push/Rebase 自动回退全量重审；增量模式下未触及文件零 Token 延续 `open_findings`，绝不静默消警 | `git_server.py`, `graph.py`, `lifecycle.py` |
-| 自动化修复代理陷入无限刷提交/烧 Token 死循环 | 状态机内置 `MAX_REVIEW_FIX_ROUNDS = 3` 熔断器，超限返回 `exit_code=3` 与 Claude Code `continue=False` 强制转交人工重构 | `config.py`, `lifecycle.py`, `graph.py`, `cli.py` |
-| 敷衍/延期 `/dismiss` 污染负样本库或飞轮修改留出集 | `audit_dismiss_record` 过滤占位词与 `deferred_risk` 并剔除危险 Sink 词；`_assert_not_locked_dataset` 拒绝写入含 `.lock` 的留出集；飞轮回归退化时从内存快照原子回滚 KB/Eval/JSONL/Skills | `dismiss_ingestor.py`, `revert_analyzer.py`, `flywheel.py` |
-| 泛化顶层目录（`src/`/`app/`）因单次 Revert 导致全仓误升 L2 | `extract_hotspot_module_prefix` 识别并跳过 `GENERIC_SOURCE_ROOTS` 下钻到二级模块前缀；热点晋升需 `reverted_prs >= 2` 或 `rate >= 10%` | `tracer.py`, `risk_classifier.py` |
-| 模型陷入工具调用死循环 / 输出坏 JSON / Provider 故障 / Critic 漏 ID | Doom Loop Guard + 步数上限 `tool_choice="none"`；`llm_review_repair` JSON 自愈；`ROLE_FALLBACK_ORDER` + 退避重试 + `asyncio.gather(..., return_exceptions=True)`；漏 ID 补充重试，仍缺失则 Fail-Closed 标 `needs_manual_check` 折叠 | `graph.py`, `router.py` |
-| 历史旧代码混入告警 / 跨文件与多模型重复告警 / 伪装共识 | 静态扫描限定 `+` 行 + LLM AST/Hunk `±15` 行护栏；AST 函数 + 跨文件调用边并查集聚类；按底层 `llm:{provider}:{model}` 计数独立支撑单元，L2 独报标 `solo_hunter=True` 强制升格 Mode B + MCP 复核 | `static_analysis_server.py`, `semantic_dedup.py`, `graph.py` |
-| 大文件（>500 行）尾部截断 / GitHub 行内评论 422 / Fork PR 403 | `read_diff_hunk_windows` 动态窗口；PR Diff `RIGHT` 行号映射 + ±5 吸附 + 422 摘要降级；Check Run 401/403 权限不足时降级为 CLI 退出码阻断 | `git_server.py`, `github_pr.py` |
+| 单元 / 管线测试 | 验证流程正确性 | 可使用假模型客户端，不产出效果指标 |
+| 离线效果评测 | 衡量审查质量 | 使用真实模型和真实 PR 数据集 |
+| 线上影子评测 | 衡量真实环境表现 | 在真实 PR 上运行但不发布，人工抽样标注 |
 
 ---
 
-## 9. 自动化评测体系、量化表现与测试覆盖
+## 13. 指标、SLO 与预算
 
-### 9.1 6-Way 消融变体与多 Commit 增量评测设计（[runner.py](src/code_review_agent/eval/runner.py)）
+### 13.1 核心指标（三类互相牵制）
 
-评测引擎将每条 JSON 用例现场 `git init` 物化为真实多提交临时仓库，端到端走完整 MCP 链路，支持 **6 组架构变体同场消融** 及 **Phase 3 多 Commit 演进评测（`--incremental-dataset`）**：
-
-| 消融变体 | 启用能力 | 对照目的 |
+| 维度 | 指标 | 说明 |
 | :--- | :--- | :--- |
-| `baseline_prompt` | 裸单轮 Diff Prompt（无 MCP/Skill/RAG/Critic） | 衡量无工程框架的纯模型基线 |
-| `hybrid_no_critic` | LangGraph + Triage + MCP + Skill + RAG + L1 过滤 | 衡量上游上下文装配的召回与基础降噪 |
-| `hybrid_full` | v0.1 基线（400 行硬窗口 + 同模型单批 Critic） | 衡量各阶段相对初版系统的真实增益 |
-| `hybrid_cross_model` | Phase 1 全量（风险路由 + 动态 Hunk + Mode A/B 异构审验） | 衡量 Phase 1 异构交叉审验与动态窗口收益 |
-| `hybrid_phase2` | Phase 2 全量（+静态前置 + Mode C 双猎手 + 安全专审 + 跨文件合成 + 两级语义聚类） | 衡量 Phase 2 全链路综合表现 |
-| `hybrid_phase4` | Phase 4 全量（+仓库级 `REVIEW_RULES.md`/`CLAUDE.md` + `false_positive_patterns.md` 负样本抑制 + 自适应校准） | 衡量组织记忆与负样本抑制的独立增益 |
+| 精确 | 告警被修复的比例；人工抽样的真阳性率 | 只看这一类会鼓励少报 |
+| 召回 | 抽样审计已放行 PR 时发现的漏报；事故和回滚回溯 | 需要定期人工投入 |
+| 成本 | 每 PR 评论数、p50/p95 时延、每 PR 花费与 token | 衡量对开发者的打扰和资源消耗 |
 
-### 9.2 评测防过拟合与统计严谨性
+### 13.2 只观测、不设目标
+- 自动解决的线程数；
+- 风险档位分布、动态升级率；
+- 验证者驳回率；
+- 未审查覆盖率；
+- 关注点跳过率，以及 S1 抽样中因跳过关注点而漏报的比例；
+- 被降为 T4 的候选数量（含缺少证据 / 触发路径的候选）；
+- 人工关闭的阻断线程数，以及其中关闭前对账结论仍为 `still_present` 的比例；
+- 作者自行关闭阻断级安全线程的次数，以及等待非作者确认的时长；
+- 覆盖欠账的规模及其补审耗时。
 
-- **全局最高命中一对一打分 + LLM-as-a-Judge**：先按关键词命中数降序贪心一对一归因，未命中项可选 `--llm-judge` 语义复判；复合告警覆盖多 Bug 允许复用而不误加 FP。
-- **重复稳定性统计（`--repeats N`）**：输出均值 ± 标准差、min~max 区间及跨重复累计的 **Pooled** 指标。
-- **SHA-256 留出集防篡改锁（[holdout.lock](eval/holdout.lock)）**：[holdout.json](eval/holdout.json)（15 个独立 PR：7 Bug PR / 8 Clean PR）锁定哈希，任何篡改触发 `_verify_dataset_lock` 拒绝运行，飞轮同样硬性禁止写入（详见 [HOLDOUT_PROTOCOL.md](eval/HOLDOUT_PROTOCOL.md)）。
-- **离线双口径重打分（`--rescore`）**：在不重跑 LLM 前提下并列报告 **Strict（严格口径）** 与 **Adjudicated（裁决口径：干净 PR 永远严格计 FP）**。
-
-### 9.3 实测量化表现摘要
-
-1. **Phase 1 — 4-Way Real LLM 消融（16 PR 开发集，`hunter=deepseek-v4-pro` / `critic=k3.1-pro`，见 [eval_report.md](eval/eval_report.md)）**：
-   - `baseline_prompt`：Recall `100.0%`、Precision `12.5%`、F1 `22.2%`、Clean FPR `100.0%`（77 条误报）；
-   - `hybrid_full`（v0.1 同模型）：Recall `81.8%`、Precision `75.0%`、F1 `78.3%`、Clean FPR `14.3%`；
-   - `hybrid_cross_model`（Phase 1）：Recall **`100.0%`**、Precision **`91.7%`**、F1 **`95.7%`**、Clean FPR **`0.0%`**（误报压降至 1 条）。
-2. **Phase 2 — 3 次重复 Real LLM 稳定性评测（22 PR：13 Bug PR 共 17 Bug + 9 Clean/Trap PR，`deepseek-v4-pro` + `k3.1-pro`，见 [phase2_ablation.md](eval/phase2_ablation.md) 与 [eval_adjudicated.md](eval/eval_adjudicated.md)）**：
-
-| 变体（3 次重复 Pooled 合并） | Pooled Recall | Strict Precision → Adjudicated | Strict F1 → Adjudicated | Clean FPR | 平均 Token/PR |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `hybrid_cross_model` (Phase 1) | `92.2%` (47/51) | `95.9%` → **`100.0%`** | `94.0%` → **`95.9%`** | **`0.0%`** | `7,738 ± 668` |
-| `hybrid_phase2` (Phase 2 全量) | **`96.1%`** (49/51) | `94.2%` → **`100.0%`** | **`95.2%`** → **`98.0%`** | **`0.0%`** | `10,758 ± 699` |
-
-3. **留出集校准启示（15 PR 留出集，见 [CALIBRATION.md](eval/CALIBRATION.md)）**：在完全未见的新 PR 上，`hybrid_cross_model` 保持了更高的泛化召回（`95.2%` vs `hybrid_full` `85.7%`），并暴露出精确坐标去重下的跨文件重复告警噪声，直接驱动了 Phase 2 的 `semantic_cluster_dedup` 跨文件调用边去重设计。
-4. **Phase 3 — 多 Commit 持续增量与自动消警评测（6 组演进 PR 共 15 次事件，其中 9 次后续增量事件，见 [phase3_incremental_report.md](eval/phase3_incremental_report.md)）**：
-
-| 指标项 | Phase 2 全量重跑 (`full_rerun`) | Phase 3 增量闭环 (`incremental_lifecycle`) | 增益 / DoD 结论 |
-| :--- | :---: | :---: | :---: |
-| 后续 Push 平均 Token 消耗 | `4476.7` | **`1555.6`** | **节省 `65.2%`**（✅ 满足 `≥ 60%` DoD） |
-| 跨 Commit 自动消警与延续准确率 | - | **`100.0%`** | ✅ 100% 精准消警且防无关提交绕过 |
-| Check Run 阻断/放行门禁准确率 | - | **`100.0%`** | ✅ 红绿灯切换与 `/dismiss` 零扫描 Token 豁免零误差 |
-
-5. **Phase 4 — 6-Way 组织记忆消融评测与业务护栏观测看板（24 PR 开发集：14 Bug PR 共 18 Bug + 10 Clean/Trap PR，见 [phase4_ablation.md](eval/phase4_ablation.md) 与 [phase4_guardrail_dashboard.md](eval/phase4_guardrail_dashboard.md)）**：
-
-| 架构变体（确定性 Mock 6-Way 对照） | Recall | Precision | F1 Score | Clean FPR | TP / FN / FP |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `baseline_prompt` | `50.0%` | `45.0%` | `47.4%` | `100.0%` | 9 / 9 / 11 |
-| `hybrid_full` (v0.1) | `72.2%` | `81.2%` | `76.5%` | `30.0%` | 13 / 5 / 3 |
-| `hybrid_cross_model` (Phase 1) | `72.2%` | `92.9%` | `81.2%` | `10.0%` | 13 / 5 / 1 |
-| `hybrid_phase2` (Phase 2) | `94.4%` | `94.4%` | `94.4%` | `10.0%` | 17 / 1 / 1 |
-| **`hybrid_phase4` (Phase 4 全量)** | **`100.0%`** (`+5.6pp`) | **`100.0%`** (`+5.6pp`) | **`100.0%`** (`+5.6pp`) | **`0.0%`** (`-10.0pp`) | **18 / 0 / 0** |
-
-> 增量用例验证：`bug_14_repo_review_rules_forbidden_pattern` 验证仓库级 `REVIEW_RULES.md` 无需改 Agent 代码即可捕获业务自定义禁令；`clean_10_gateway_verified_jwt_negative_trap` 验证负样本抑制库可精准拦截上游网关已验签场景的 JWT 误报而不影响 `bug_10` 真实漏洞检出。
-
-### 9.4 单元测试与端到端闭环套件（52 项）
-
-| 测试文件 | 数量 | 核心验证点 |
-| :--- | :---: | :--- |
-| [test_phase1.py](tests/test_phase1.py) | `10` | Provider 家族推断与异构校验、单点超时自动降级、并发隔离故障 Provider、Mode B 1:1 触发 Tie-breaker、Mode A 漏 ID 重试与 `needs_manual_check`、截断证据触发双席位 MCP、CODEOWNERS 与 L0/L1/L2 分级、500+ 行动态 Hunk 与作用域护栏、按模型计费、Mock 端到端全图字段 |
-| [test_phase2.py](tests/test_phase2.py) | `10` | C++ Tree-sitter 符号/定义/跨文件引用与跳过注释字符串、`1100+` 文件大仓 P95 `< 300ms` 与增量同步、静态前置分层融合与 Hunk 过滤、SARIF v2.1.0 导入、纯删除 Diff 零误报与 import 别名追踪、跨文件调用边去重与独立双缺陷保护、L2 双猎手共识与 Solo-Hunter 强制 MCP 核验、短词边界防误并（`bug_10`）、双 Provider 防自证伪装共识、独立 `security_auditor` 与未改动调用方跨文件检测 |
-| [test_phase3.py](tests/test_phase3.py) | `11` | Finding 稳定指纹跨行号平移不变性、隐藏状态块编解码与 `/dismiss` 反馈落盘、GitHub PR Diff 右侧行号精准映射与 422 容错降级、L2 `risk:high` 标签与 `CODEOWNERS` 自动请求（防自审）、GitHub REST+GraphQL 三步端到端闭环（首次红灯行内评论 → 增量修复自动消警关闭 Thread 且单条 Summary 无刷屏 → `/dismiss` 零扫描 Token 转绿灯）、文件删除消警与 Force-Push 回退、跨文件对端修复自动消警与顶层行号平移、`STAGED` Hook 自检、Claude Code Stop Hook 协议与 `MAX_REVIEW_FIX_ROUNDS = 3` 熔断护栏、防作者自审安全豁免、多 Commit 增量省 Token `65.2%`（`>= 60%` DoD） |
-| [test_phase4.py](tests/test_phase4.py) | `11` | 仓库级 `REVIEW_RULES.md`/`CLAUDE.md` 受信任 `base_ref` 读取与层级就近覆盖（`FORBID`/`EXEMPT` 双向优先级）、同文件局部 `±8` 行豁免防连坐、Critic 子目录规范注入与负样本删行/短路安全校验、`/dismiss` 防误提危险信号与留出集锁保护、Git `Revert` 回溯（过滤二次 Revert）与 GitHub PR 终态加固、4 大业务护栏多轮去重周报与模块级路由/阈值校准、全闭环飞轮发版与 `skills/`+JSONL 原子回滚 |
-| [test_eval_scorer.py](tests/test_eval_scorer.py) | `4` | 全局最高命中一对一分配、无关告警计 FP、干净 PR 永不豁免 `acceptable`、复合告警覆盖双 Bug 不加 FP |
-| [test_robustness.py](tests/test_robustness.py) | `3` | 单 Provider 瞬时超时同端点退避重试、异构链不重复加同端点重试、持续 LLM 故障降级不崩溃 |
-| [test_dataset_lock.py](tests/test_dataset_lock.py) | `3` | 留出集 SHA-256 锁校验通过与篡改拦截、无锁文件放行、仓库真实 `holdout.lock` 一致性 |
+### 13.3 目标值
+- 在影子运行阶段拿到基线后再设定（TBD）。
+- 初始预算建议：单 PR p95 时延 ≤ TBD 分钟，单 PR 成本 ≤ TBD。
+- 预算按"每次 push 都要付全 PR diff 前缀的成本"估算：两次 push 之间通常已超过前缀缓存的 TTL，只把同一次运行内多个审查者之间的缓存收益计入预算。
 
 ---
 
-## 10. 演进状态总结
+## 14. 上线计划
 
-结合 [ROADMAP.md](ROADMAP.md)，**Phase 1 ~ Phase 4 四大阶段已全部落地并通过 52 项单元与端到端闭环回归验证**：系统已形成从「本地 Shift-Left Hook → 风险分层 10 节点多模型交叉审验 → 跨 Commit 增量收敛与 GitHub PR 门禁 → 线上 Dismiss/Revert 组织记忆飞轮与业务护栏自适应校准」的完整工程闭环。
+| 阶段 | 内容 | 退出条件 |
+| :--- | :--- | :--- |
+| **S0 离线验证** | 在真实 PR 数据集上评测 | 精确率和召回率达到 TBD（附置信区间） |
+| **S1 影子运行**（2–4 周） | 在真实 PR 上运行但不发布，人工抽样标注 | 噪声和成本在预算内；获得各指标基线 |
+| **S2 建议模式** | 发布评论，不阻断 | 采纳率和开发者反馈达标（TBD） |
+| **S3 有限阻断** | 只有 T1（可选 T3 安全类）阻断；提供一键关闭开关 | 阻断误判率低于 TBD |
+| **S4 扩展** | 接入更多仓库和语言；评估是否让飞轮自动提案；按需评估 T2 可执行沙箱 | 按仓库逐个评估 |
+
+---
+
+## 15. 从 v0.4 迁移
+
+| v0.4 组件 | v0.5 处置 | 说明 |
+| :--- | :--- | :--- |
+| LangGraph 外层编排 | 替换（推荐） | 外层已收敛为固定 DAG，改用普通 `asyncio` 编排以降低状态序列化与调试成本；随按新架构重写一并完成，不单独迁移 |
+| 三个 MCP server | 保留 | 只读工具层不变；git 与 code_intel 为纯解析器；进程内的 static_analysis 只读取 artifact / SARIF 并运行内置无插件规则，第三方静态工具全部移到 §3.3 的隔离 job（见 §4.2） |
+| 静态前置扫描 | 保留并调整 | 优先消费既有 CI 的 SARIF 结果；仅白名单规则集进入 T1，其余作为审查线索 |
+| 风险分级器 | 简化 | 改为预算旋钮；按路径段匹配；支持动态升级；与审批人数解耦 |
+| 按文件的 `review_file` Hunter | 替换 | 改为全 PR 视角的关注点审查者 |
+| `security_auditor` | 合并 | 成为四个关注点审查者之一 |
+| `pr_cross_file_synthesizer` | 合并 | 职责并入接口契约审查者 |
+| `semantic_cluster_dedup` | 简化 | 位置粗分组 + 一次轻量模型判断 |
+| Verifier Mode A / B / Tie-Breaker | 简化 | 单个独立验证者；双 Critic 投票改为实验项 |
+| Mode C 双 Hunter | 改为实验项 | 默认关闭，由消融结果决定去留 |
+| 6 个模型角色 | 收敛为 3 个 | `reviewer` / `verifier` / `light` |
+| 稳定指纹 + `finding_lifecycle` | 替换 | 改为线程对账；线程同时是身份和状态，不另建账本 |
+| PR 评论隐藏块中的状态 | 缩减 | 只在 bot 自己的评论中保存该线程的 finding 快照；其余跨运行状态降为缓存（§8） |
+| `/dismiss` | 保留并调整 | 改为带结构化理由的线程豁免；保留"阻断级安全问题不可由作者自己豁免"，按线程的 `resolvedBy` 与回复判断，不另存状态 |
+| Auto-Fix 熔断 | 保留 | 用于外部编码 agent 的修复循环 |
+| PR Explainer | 保留 | 默认零 token 的确定性摘要 |
+| Hybrid RAG | 缩减 | 知识库规模小时直接放入上下文 |
+| 负样本硬抑制 | 改造 | 改为人工审核、限定作用域、有过期日的验证者指导 |
+| 自动数据飞轮 | 改造 | 改为收集 + 提案 PR |
+| 按采纳率自适应路由 | 移除 | 有 A/B 分流能力之后再考虑 |
+| 按 Revert 率阈值校准 | 改为报告 | 只输出建议，不自动生效 |
+| 评测 runner | 保留基础设施 | 重建数据集；Mock 只用于管线测试 |
+| Tracer | 保留 | 增加预算、覆盖率与噪声指标 |
+
+---
+
+## 16. 对 ROADMAP 的影响
+
+- 现有 v0.4 Phase 1–4 的状态改为"已实现，待线上验证"（历史归档见 [docs/archive/ROADMAP_v0.4.md](docs/archive/ROADMAP_v0.4.md)）。
+- 新 [ROADMAP.md](ROADMAP.md) 按 §14 的上线阶段（S0–S4）组织，而不是按功能堆叠。
+- 每个阶段的验收标准都基于真实数据，而不是合成数据或 Mock 结果。
+
+---
+
+## 17. 待决问题
+
+1. **异构验证是否值得保留**：取决于 D4 的消融结果（默认同强模型独立验证）。
+2. **多关注点 vs 单通用审查者**：4 个专职审查者相对 1 个带结构化清单的通用强模型是否有统计显著净收益，取决于 §12.2 消融实验。
+3. **高安全仓库的未审查结论与 Fork PR 审查**：
+   - `action_required` 是否在所有目标仓库的 Branch Protection 配置下都会阻断合并、授权成员如何放行，需实测后定型（见 §6.7）；
+   - Fork PR 标签触发的实现（如 `pull_request_target` + 标签），以及如何保证审查工具只能读取仓库目录内的文件，需设计后定型（见 §6.7）。
+4. **T2 可执行证据的沙箱方案**（S4 后再议）：安全隔离、任意仓库依赖复现与成本评估。
+5. **多语言支持的优先级**。
+6. **允许接收源码的模型厂商白名单**。
+7. **高保障模式**（S4 后，仅在确有合规要求时）：如果必须可证明地强制门禁，包括防止有写权限的成员绕过，需要独立的 GitHub App、私钥不放进 repo secrets、required check 限定由该 App 发出、防篡改的外部记录。不进入默认设计。
+
+> **已收口的前期议题**：外层编排推荐改为普通 `asyncio` 流水线，并以阶段契约隔离框架选择（见 §4.2、§15）；本地 hook 与 PR 线程状态解耦，不做跨端同步，只保留会话级临时状态（见 §6.9）；防御范围不含有写权限的成员，线程同时是身份和状态，不自建阻断账本（见 §3、§6.8）；跨运行状态只剩缓存，存放在 Check Run `output` 或 CI artifact 均可，不影响门禁（见 §8）。
