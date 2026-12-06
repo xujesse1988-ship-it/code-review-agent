@@ -1,0 +1,905 @@
+"""S0 真实开源 Python PR 评测底座（git worktree 隔离执行 + v0.4/v0.5 可插拔后端 + 人工裁决队列 + 置信区间报告）。
+
+遵循 ARCHITECTURE.md §12–§13：
+- 严格区分管线测试（--mock，不产出效果指标）与真实离线评测（真实模型 + 真实 PR）；
+- 通过 git worktree 在真实仓库的 base_sha..head_sha 上零拷贝隔离执行，保留完整跨文件上下文；
+- 考虑回溯标注不完备性：区分“命中已知回溯缺陷（Known-Bug Recall）”与“需人工抽样裁决的额外告警（Adjudication Queue）”；
+- 输出精确、召回、成本/噪声三类互相牵制指标，多次重复时报告均值与 95% 置信区间；
+- 固化模型版本、代码 commit、数据集 SHA-256，支持对留出集 .lock 强制校验。
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import math
+import subprocess
+import tempfile
+from collections.abc import Awaitable, Callable
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from openai import AsyncOpenAI
+
+from code_review_agent.agent.graph import _parse_json_object, build_review_graph
+from code_review_agent.agent.mcp_bridge import MCPToolHub
+from code_review_agent.config import PROJECT_ROOT, Settings, load_settings
+from code_review_agent.eval.real_pr_schema import (
+    DEFAULT_DEV_DATASET,
+    DEFAULT_REPOS_DIR,
+    DEFAULT_S0_RESULTS_DIR,
+    compute_sha256,
+    load_adjudications,
+    validate_real_pr_dataset,
+    verify_dataset_lock,
+)
+from code_review_agent.eval.runner import _variant_settings
+from code_review_agent.llm.router import ModelRouter
+from code_review_agent.observability.tracer import ReviewTracer
+from code_review_agent.rag.knowledge_base import HybridKnowledgeBase
+from code_review_agent.skills.loader import SkillRegistry
+
+BackendFn = Callable[
+    [Path, dict[str, Any], MCPToolHub, Settings, ReviewTracer, SkillRegistry, HybridKnowledgeBase],
+    Awaitable[tuple[list[dict[str, Any]], dict[str, Any]]],
+]
+
+_BACKENDS: dict[str, BackendFn] = {}
+
+# 95% t-distribution critical values for df = 1..15 (df > 15 falls back to z = 1.96)
+_T_CRIT_95: dict[int, float] = {
+    1: 12.706,
+    2: 4.303,
+    3: 3.182,
+    4: 2.776,
+    5: 2.571,
+    6: 2.447,
+    7: 2.365,
+    8: 2.306,
+    9: 2.262,
+    10: 2.228,
+    11: 2.201,
+    12: 2.179,
+    13: 2.160,
+    14: 2.145,
+    15: 2.131,
+}
+
+
+def register_backend(name: str, fn: BackendFn) -> None:
+    """注册评测后端（供 S0.2 接入 v0.5 变体而无需改动评测底座）。"""
+    _BACKENDS[name] = fn
+
+
+def list_backends() -> list[str]:
+    return list(_BACKENDS.keys())
+
+
+def _make_v04_backend(v04_variant: str) -> BackendFn:
+    async def _run(
+        worktree: Path,
+        case: dict[str, Any],
+        hub: MCPToolHub,
+        settings: Settings,
+        tracer: ReviewTracer,
+        registry: SkillRegistry,
+        kb: HybridKnowledgeBase,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        var_settings = _variant_settings(settings, v04_variant)
+        app = build_review_graph(
+            hub,
+            var_settings,
+            skill_registry=registry,
+            knowledge_base=kb,
+            tracer=tracer,
+            router=ModelRouter(var_settings),
+            quiet=True,
+        )
+        out = await app.ainvoke(
+            {
+                "repo_path": str(worktree.resolve()),
+                "base_ref": case["base_sha"],
+                "head_ref": case["head_sha"],
+                "changed_files": [],
+                "reviewable_files": [],
+                "skipped_files": [],
+                "file_diffs": {},
+                "file_evidence": {},
+                "raw_findings": [],
+                "verified_findings": [],
+                "folded_findings": [],
+                "dropped_findings": [],
+            },
+            config={"configurable": {"thread_id": f"s0-{v04_variant}-{case['id']}"}},
+        )
+        findings = out.get("verified_findings") or []
+        folded = out.get("folded_findings") or []
+        meta = {
+            "architecture": "v0.4",
+            "v04_variant": v04_variant,
+            "risk_tier": out.get("risk_tier"),
+            "folded_count": len(folded),
+            "dropped_count": len(out.get("dropped_findings") or []),
+            "uncertain_or_t4_count": sum(
+                1 for f in folded if str(f.get("tier", "")) in {"needs_manual_check", "t4"}
+            ),
+            "review_errors": out.get("review_errors") or [],
+            "coverage": {
+                "changed_files": len(out.get("changed_files") or []),
+                "reviewable_files": len(out.get("reviewable_files") or []),
+                "skipped_files": len(out.get("skipped_files") or []),
+            },
+        }
+        return findings, meta
+
+    return _run
+
+
+for _alias, _v04 in (
+    ("v04_phase4", "hybrid_phase4"),
+    ("v04_phase2", "hybrid_phase2"),
+    ("v04_cross_model", "hybrid_cross_model"),
+    ("v04_full", "hybrid_full"),
+):
+    register_backend(_alias, _make_v04_backend(_v04))
+
+
+def _resolve_repo_path(case: dict[str, Any], repos_dir: Path, repo_overrides: dict[str, Path]) -> Path:
+    slug = str(case["repo"])
+    if slug in repo_overrides:
+        return repo_overrides[slug]
+    dir_name = slug.replace("/", "__")
+    cand = repos_dir / dir_name
+    if (cand / ".git").exists():
+        return cand
+    raise FileNotFoundError(
+        f"未找到仓库缓存 {cand}（case={case['id']}, repo={slug}）。"
+        "请先运行 real_pr_collector 克隆仓库，或通过 --local-repo owner/repo=/path 指定。"
+    )
+
+
+@contextmanager
+def checkout_pr_worktree(repo_path: Path, head_sha: str, worktree_root: Path, name: str):
+    """使用 git worktree 在临时目录无拷贝检出 head_sha，退出时强制清理。"""
+    wt_path = worktree_root / name
+    proc = subprocess.run(
+        ["git", "worktree", "add", "--detach", "--quiet", str(wt_path), head_sha],
+        cwd=str(repo_path),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"git worktree add 失败 ({repo_path}@{head_sha}): {proc.stderr.strip()}")
+    try:
+        yield wt_path
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(wt_path)],
+            cwd=str(repo_path),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+
+def _norm_path(p: str) -> str:
+    return p.replace("\\", "/").lstrip("./").lower()
+
+
+def _file_matches_bug(finding_file: str, bug: dict[str, Any]) -> bool:
+    ff = _norm_path(finding_file)
+    targets = [_norm_path(f) for f in (bug.get("files") or [bug.get("file", "")]) if f]
+    if not ff or not targets:
+        return False
+    for tf in targets:
+        if ff == tf or ff.endswith("/" + tf) or tf.endswith("/" + ff) or Path(ff).name == Path(tf).name:
+            return True
+    return False
+
+
+def _rule_match_score(finding: dict[str, Any], bug: dict[str, Any]) -> int:
+    """计算单条 finding 与回溯已知缺陷的规则匹配分（0 表示不命中）。"""
+    if not _file_matches_bug(str(finding.get("file", "")), bug):
+        return 0
+    msg = (
+        str(finding.get("message", ""))
+        + " "
+        + str(finding.get("claim", ""))
+        + " "
+        + str(finding.get("trigger_scenario", ""))
+        + " "
+        + str(finding.get("suggestion", ""))
+    ).lower()
+    keywords = [str(k).lower() for k in bug.get("keywords", []) if k]
+    kw_hits = sum(1 for k in keywords if k in msg)
+
+    # 若行号接近被 blame 的行，加位置分
+    line_bonus = 0
+    f_line = finding.get("line")
+    if isinstance(f_line, int) and bug.get("lines"):
+        if any(abs(f_line - int(bl)) <= 12 for bl in bug["lines"]):
+            line_bonus = 2
+
+    if not keywords:
+        return 1 + line_bonus
+    # 至少命中 2 个关键词，或命中 1 个关键词且行号接近 blame 位置
+    if kw_hits >= 2 or (kw_hits >= 1 and line_bonus > 0):
+        return kw_hits + line_bonus
+    return 0
+
+
+async def _llm_match_bug(
+    finding: dict[str, Any],
+    bug: dict[str, Any],
+    client: AsyncOpenAI,
+    model: str,
+) -> bool:
+    """使用修复提交描述与 fix_diff_excerpt 作为依据，由 LLM-as-a-Judge 裁定是否命中已知缺陷。"""
+    prompt = (
+        "你是代码审查评测裁判。请判断下面这条审查告警是否指出了事后修复提交所解决的**同一个缺陷根因**。\n"
+        "严格返回 JSON：{\"matched\": true|false, \"reason\": \"一句话理由\"}\n\n"
+        f"## 已知缺陷（事后修复回溯）\n"
+        f"- 描述：{bug.get('description', '')}\n"
+        f"- 受影响文件：{bug.get('files') or [bug.get('file')]}\n"
+        f"- 修复 Diff 摘录：\n```diff\n{str(bug.get('fix_diff_excerpt', ''))[:1800]}\n```\n\n"
+        f"## 待评告警\n"
+        f"- 文件：{finding.get('file')} 行号：{finding.get('line') or finding.get('line_range')}\n"
+        f"- 结论：{finding.get('claim') or finding.get('message', '')}\n"
+        f"- 触发路径：{finding.get('trigger_scenario', '')}\n"
+    )
+    try:
+        resp = await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_object"},
+            temperature=0,
+        )
+        parsed = _parse_json_object(resp.choices[0].message.content, context_label="s0_judge", log_fn=lambda _: None)
+        return bool(parsed.get("matched"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def make_adjudication_id(variant: str, case_id: str, finding: dict[str, Any]) -> str:
+    msg = str(finding.get("claim") or finding.get("message") or "").strip()[:160]
+    raw = f"{variant}|{case_id}|{finding.get('file', '')}|{finding.get('line') or finding.get('line_range')}|{msg}"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+async def score_real_pr_case(
+    variant: str,
+    case: dict[str, Any],
+    findings: list[dict[str, Any]],
+    *,
+    judge_client: AsyncOpenAI | None = None,
+    judge_model: str = "",
+    adjudications: dict[str, dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """
+    评估单条真实 PR 用例：
+    1. 对 Bug PR 计算已知回溯缺陷的召回（TP / FN）；
+    2. 对未命中已知缺陷的额外告警生成人工裁决条目（如已有人工裁决则同步计算裁决口径）。
+    """
+    adj_map = adjudications or {}
+    expected_bugs: list[dict[str, Any]] = list(case.get("expected_bugs") or [])
+    matched_bug_ids: set[str] = set()
+    matched_finding_indices: set[int] = set()
+
+    if not case.get("is_clean_pr") and expected_bugs:
+        # 优先按匹配分做贪心匹配；开启 LLM Judge 时对同文件候选做语义确认
+        scored_pairs: list[tuple[int, int, int]] = []
+        for fi, f in enumerate(findings):
+            for bi, bug in enumerate(expected_bugs):
+                sc = _rule_match_score(f, bug)
+                if sc > 0:
+                    scored_pairs.append((sc, fi, bi))
+        scored_pairs.sort(key=lambda x: -x[0])
+        for _sc, fi, bi in scored_pairs:
+            bid = expected_bugs[bi]["bug_id"]
+            if bid in matched_bug_ids:
+                continue
+            matched_bug_ids.add(bid)
+            matched_finding_indices.add(fi)
+
+        if judge_client is not None:
+            for bi, bug in enumerate(expected_bugs):
+                bid = bug["bug_id"]
+                if bid in matched_bug_ids:
+                    continue
+                for fi, f in enumerate(findings):
+                    if not _file_matches_bug(str(f.get("file", "")), bug):
+                        continue
+                    if await _llm_match_bug(f, bug, judge_client, judge_model):
+                        matched_bug_ids.add(bid)
+                        matched_finding_indices.add(fi)
+                        break
+
+    extra_items: list[dict[str, Any]] = []
+    adj_tp_other = 0
+    adj_fp = 0
+    adj_nit = 0
+    adj_pending = 0
+    adj_tp_known_override = 0
+
+    for fi, f in enumerate(findings):
+        if fi in matched_finding_indices:
+            continue
+        aid = make_adjudication_id(variant, case["id"], f)
+        existing = adj_map.get(aid)
+        verdict = existing["verdict"] if existing else "pending"
+        notes = existing.get("notes", "") if existing else ""
+
+        if verdict == "tp_known":
+            adj_tp_known_override += 1
+        elif verdict == "tp_other_real_bug":
+            adj_tp_other += 1
+        elif verdict == "fp":
+            adj_fp += 1
+        elif verdict == "nit_or_style":
+            adj_nit += 1
+        else:
+            adj_pending += 1
+
+        extra_items.append(
+            {
+                "adjudication_id": aid,
+                "variant": variant,
+                "case_id": case["id"],
+                "repo": case["repo"],
+                "head_sha": case["head_sha"],
+                "pr_title": case["pr_title"],
+                "is_clean_pr": bool(case.get("is_clean_pr")),
+                "backtrack_fix_message": (case.get("backtrack") or {}).get("fix_message", ""),
+                "file": f.get("file", ""),
+                "line": f.get("line") or f.get("line_range"),
+                "severity": f.get("severity", ""),
+                "concern": f.get("concern") or f.get("category", ""),
+                "message": f.get("claim") or f.get("message", ""),
+                "trigger_scenario": f.get("trigger_scenario", ""),
+                "verdict": verdict,
+                "notes": notes,
+            }
+        )
+
+    tp_known = len(matched_bug_ids)
+    fn_known = len(expected_bugs) - tp_known
+    extra_count = len(extra_items)
+    clean_pr_flagged = 1 if (case.get("is_clean_pr") and len(findings) > 0) else 0
+
+    score = {
+        "case_id": case["id"],
+        "repo": case["repo"],
+        "is_clean_pr": bool(case.get("is_clean_pr")),
+        "expected_bugs": len(expected_bugs),
+        "total_findings": len(findings),
+        "tp_known": tp_known,
+        "fn_known": fn_known,
+        "extra_unmatched": extra_count,
+        "clean_pr_flagged": clean_pr_flagged,
+        "adj_tp_known_override": adj_tp_known_override,
+        "adj_tp_other_real_bug": adj_tp_other,
+        "adj_fp": adj_fp,
+        "adj_nit": adj_nit,
+        "adj_pending": adj_pending,
+        "matched_bug_ids": sorted(matched_bug_ids),
+    }
+    return score, extra_items
+
+
+def _percentile(values: list[float], p: float) -> float:
+    if not values:
+        return 0.0
+    xs = sorted(values)
+    idx = (len(xs) - 1) * p
+    lo = math.floor(idx)
+    hi = math.ceil(idx)
+    if lo == hi:
+        return xs[lo]
+    return xs[lo] + (xs[hi] - xs[lo]) * (idx - lo)
+
+
+def _mean_std_ci95(values: list[float]) -> tuple[float, float, float]:
+    n = len(values)
+    if n == 0:
+        return 0.0, 0.0, 0.0
+    mean = sum(values) / n
+    if n == 1:
+        return mean, 0.0, 0.0
+    var = sum((x - mean) ** 2 for x in values) / (n - 1)
+    std = math.sqrt(var)
+    t_crit = _T_CRIT_95.get(n - 1, 1.96)
+    half_width = t_crit * std / math.sqrt(n)
+    return mean, std, half_width
+
+
+def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
+    tp_known = sum(r["score"]["tp_known"] for r in runs)
+    fn_known = sum(r["score"]["fn_known"] for r in runs)
+    extra = sum(r["score"]["extra_unmatched"] for r in runs)
+    total_findings = sum(r["score"]["total_findings"] for r in runs)
+
+    adj_tp_known_ov = sum(r["score"]["adj_tp_known_override"] for r in runs)
+    adj_tp_other = sum(r["score"]["adj_tp_other_real_bug"] for r in runs)
+    adj_fp = sum(r["score"]["adj_fp"] for r in runs)
+    adj_nit = sum(r["score"]["adj_nit"] for r in runs)
+    adj_pending = sum(r["score"]["adj_pending"] for r in runs)
+
+    clean_cases = sum(1 for r in runs if r["score"]["is_clean_pr"])
+    clean_flagged = sum(r["score"]["clean_pr_flagged"] for r in runs)
+    n_cases = max(1, len(runs))
+
+    known_recall = tp_known / (tp_known + fn_known) if (tp_known + fn_known) else 0.0
+    strict_known_precision = tp_known / total_findings if total_findings else 0.0
+
+    # 裁决口径精确率：仅在存在已裁决样本时统计 (known TP + 裁定为真缺陷) / (known TP + 已裁定条目)
+    adj_tp_total = tp_known + adj_tp_known_ov + adj_tp_other
+    adj_denom = adj_tp_total + adj_fp + adj_nit
+    adjudicated_precision = (adj_tp_total / adj_denom) if (adj_denom > 0 and (adj_tp_known_ov + adj_tp_other + adj_fp + adj_nit) > 0) else None
+
+    latencies = [float(r["trace"].get("total_duration_ms", 0.0)) for r in runs]
+    tokens = [int(r["trace"].get("total_tokens", 0)) for r in runs]
+    costs = [float(r["trace"].get("estimated_cost_usd", 0.0)) for r in runs]
+
+    return {
+        "variant": variant,
+        "cases": len(runs),
+        "tp_known": tp_known,
+        "fn_known": fn_known,
+        "total_findings": total_findings,
+        "extra_unmatched": extra,
+        "known_bug_recall": round(known_recall, 4),
+        "strict_known_precision": round(strict_known_precision, 4),
+        "adjudicated_precision": round(adjudicated_precision, 4) if adjudicated_precision is not None else None,
+        "adj_tp_other_real_bug": adj_tp_other,
+        "adj_fp": adj_fp,
+        "adj_nit": adj_nit,
+        "adj_pending": adj_pending,
+        "clean_pr_fpr": round(clean_flagged / clean_cases, 4) if clean_cases else 0.0,
+        "clean_cases": clean_cases,
+        "clean_flagged": clean_flagged,
+        "avg_comments_per_pr": round(total_findings / n_cases, 2),
+        "avg_tokens_per_pr": round(sum(tokens) / n_cases, 1),
+        "avg_cost_usd_per_pr": round(sum(costs) / n_cases, 5),
+        "p50_latency_ms": round(_percentile(latencies, 0.50), 1),
+        "p95_latency_ms": round(_percentile(latencies, 0.95), 1),
+        "case_errors": sum(1 for r in runs if r.get("meta", {}).get("error")),
+        "review_errors": sum(len(r.get("meta", {}).get("review_errors") or []) for r in runs),
+        "folded_total": sum(int(r.get("meta", {}).get("folded_count") or 0) for r in runs),
+        "uncertain_or_t4_total": sum(int(r.get("meta", {}).get("uncertain_or_t4_count") or 0) for r in runs),
+    }
+
+
+def aggregate_repeats(
+    variants: list[str],
+    per_rep_summaries: list[dict[str, dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    stats: dict[str, dict[str, Any]] = {}
+    metric_keys = (
+        "known_bug_recall",
+        "strict_known_precision",
+        "clean_pr_fpr",
+        "avg_comments_per_pr",
+        "avg_tokens_per_pr",
+        "avg_cost_usd_per_pr",
+        "p50_latency_ms",
+        "p95_latency_ms",
+    )
+    for v in variants:
+        reps = [rep[v] for rep in per_rep_summaries]
+        entry: dict[str, Any] = {"variant": v, "repeats": len(reps)}
+        for k in metric_keys:
+            vals = [float(r[k]) for r in reps]
+            mean, std, ci95 = _mean_std_ci95(vals)
+            entry[f"{k}_mean"] = round(mean, 4)
+            entry[f"{k}_std"] = round(std, 4)
+            entry[f"{k}_ci95"] = round(ci95, 4)
+
+        adj_vals = [float(r["adjudicated_precision"]) for r in reps if r.get("adjudicated_precision") is not None]
+        if adj_vals:
+            m, s, ci = _mean_std_ci95(adj_vals)
+            entry["adjudicated_precision_mean"] = round(m, 4)
+            entry["adjudicated_precision_ci95"] = round(ci, 4)
+        else:
+            entry["adjudicated_precision_mean"] = None
+            entry["adjudicated_precision_ci95"] = None
+
+        entry["tp_known_total"] = sum(r["tp_known"] for r in reps)
+        entry["fn_known_total"] = sum(r["fn_known"] for r in reps)
+        entry["extra_unmatched_total"] = sum(r["extra_unmatched"] for r in reps)
+        entry["adj_pending_total"] = sum(r["adj_pending"] for r in reps)
+        entry["case_errors_total"] = sum(r["case_errors"] for r in reps)
+        entry["review_errors_total"] = sum(r["review_errors"] for r in reps)
+        entry["folded_total"] = sum(r["folded_total"] for r in reps)
+        entry["uncertain_or_t4_total"] = sum(r["uncertain_or_t4_total"] for r in reps)
+        stats[v] = entry
+    return stats
+
+
+def _current_code_sha() -> str:
+    proc = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    return proc.stdout.strip() or "unknown"
+
+
+def render_s0_report_markdown(
+    *,
+    dataset_path: Path,
+    dataset_sha: str,
+    dataset: list[dict[str, Any]],
+    variants: list[str],
+    repeats: int,
+    stats: dict[str, dict[str, Any]],
+    is_mock_pipeline_test: bool,
+    model_info: dict[str, Any],
+    code_sha: str,
+) -> str:
+    bug_prs = sum(1 for c in dataset if not c.get("is_clean_pr"))
+    clean_prs = sum(1 for c in dataset if c.get("is_clean_pr"))
+
+    def _fmt_pct(mean: float, ci: float) -> str:
+        if repeats > 1:
+            return f"{mean*100:.1f}% ± {ci*100:.1f}%"
+        return f"{mean*100:.1f}%"
+
+    lines = [
+        "# S0 真实开源 Python PR 评测报告",
+        "",
+    ]
+    if is_mock_pipeline_test:
+        lines.extend(
+            [
+                "> **⚠️ 仅管线测试（PIPELINE TEST ONLY — MOCK MODE）**：依据 ARCHITECTURE.md §12.3，Mock 模式只用于验证评测管线与 worktree 流程正确性，以下数值**不代表审查效果指标**。",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            f"- **测试分层**：`{'pipeline_mock_only' if is_mock_pipeline_test else 'offline_real_eval'}`",
+            f"- **代码版本**：`{code_sha}`",
+            f"- **数据集**：`{dataset_path.name}`（`sha256={dataset_sha[:12]}…`，共 `{len(dataset)}` 个真实 PR：`{bug_prs}` Bug + `{clean_prs}` Clean）",
+            f"- **重复次数**：`{repeats}`",
+            f"- **模型版本记录**：`{json.dumps(model_info, ensure_ascii=False)}`",
+            "",
+            "## 1. 三类核心指标（§13.1：召回 / 精确 / 成本与噪声）",
+            "",
+            "| 后端变体 | 已知缺陷召回 (Recall, 95% CI) | 严格精确率 (Known-only) | 人工裁决精确率 | 干净 PR 误报率 | 评论/PR | p50 / p95 时延 (ms) | 平均 Token/PR | 均价 (USD/PR) |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ]
+    )
+    for v in variants:
+        s = stats[v]
+        adj_str = (
+            _fmt_pct(s["adjudicated_precision_mean"], s["adjudicated_precision_ci95"] or 0.0)
+            if s["adjudicated_precision_mean"] is not None
+            else f"待裁决 (`{s['adj_pending_total']}` 条)"
+        )
+        lines.append(
+            f"| `{v}` | **{_fmt_pct(s['known_bug_recall_mean'], s['known_bug_recall_ci95'])}** "
+            f"| {_fmt_pct(s['strict_known_precision_mean'], s['strict_known_precision_ci95'])} "
+            f"| {adj_str} "
+            f"| {_fmt_pct(s['clean_pr_fpr_mean'], s['clean_pr_fpr_ci95'])} "
+            f"| {s['avg_comments_per_pr_mean']:.2f} "
+            f"| {s['p50_latency_ms_mean']:.0f} / {s['p95_latency_ms_mean']:.0f} "
+            f"| {s['avg_tokens_per_pr_mean']:.0f} "
+            f"| ${s['avg_cost_usd_per_pr_mean']:.4f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## 2. 观测指标（§13.2 只观测、不设目标）",
+            "",
+            "| 后端变体 | Known TP / FN | 未命中已知标签额外告警 | 待人工裁决数 | 折叠数 | 不确定/T4 数 | Case 异常 | Review 错误 |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ]
+    )
+    for v in variants:
+        s = stats[v]
+        lines.append(
+            f"| `{v}` | {s['tp_known_total']} / {s['fn_known_total']} | {s['extra_unmatched_total']} "
+            f"| {s['adj_pending_total']} | {s['folded_total']} | {s['uncertain_or_t4_total']} "
+            f"| {s['case_errors_total']} | {s['review_errors_total']} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "> **标注不完备性提示（§12.1）**：严格精确率只把命中事后回溯 bug 的告警计为 TP，属于精确率下界；请对同目录导出的 `adjudication_queue.json` 抽样填写人工裁决（`tp_other_real_bug` / `fp` / `nit_or_style`），再用 `--apply-adjudications` 重新汇总裁决口径精确率。",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def render_adjudication_markdown(items: list[dict[str, Any]]) -> str:
+    lines = [
+        "# S0 额外告警人工抽样裁决清单",
+        "",
+        "请在 `adjudication_queue.json` 中为抽样条目填写 `verdict`：",
+        "- `tp_other_real_bug`：真实存在的其他缺陷（回溯标签未覆盖）",
+        "- `tp_known`：实为已知回溯缺陷但规则/裁判漏匹配",
+        "- `fp`：误报",
+        "- `nit_or_style`：风格/琐碎建议（非实质缺陷）",
+        "",
+        "| ID | 变体 | Case | Clean? | 位置 | 告警摘要 | 当前裁决 |",
+        "| :--- | :--- | :--- | :---: | :--- | :--- | :---: |",
+    ]
+    for it in items:
+        msg = str(it.get("message", "")).replace("\n", " ").replace("|", "/")[:90]
+        loc = f"`{it.get('file')}:{it.get('line')}`"
+        lines.append(
+            f"| `{it['adjudication_id']}` | `{it['variant']}` | `{it['case_id']}` "
+            f"| {'Y' if it['is_clean_pr'] else 'N'} | {loc} | {msg} | `{it['verdict']}` |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+async def run_real_pr_eval(
+    *,
+    dataset_path: Path = DEFAULT_DEV_DATASET,
+    repos_dir: Path = DEFAULT_REPOS_DIR,
+    repo_overrides: dict[str, Path] | None = None,
+    variants: list[str] | None = None,
+    repeats: int = 1,
+    case_concurrency: int = 2,
+    force_mock: bool = False,
+    use_llm_judge: bool = False,
+    allow_unlocked: bool = False,
+    adjudications_path: Path | None = None,
+    out_dir: Path = DEFAULT_S0_RESULTS_DIR,
+) -> dict[str, Any]:
+    verify_dataset_lock(dataset_path, allow_unlocked=allow_unlocked)
+    dataset_sha = compute_sha256(dataset_path)
+    dataset: list[dict[str, Any]] = json.loads(dataset_path.read_text(encoding="utf-8"))
+    errors = validate_real_pr_dataset(dataset)
+    if errors:
+        raise SystemExit("[S0 Eval] 数据集校验失败:\n" + "\n".join(f"  - {e}" for e in errors[:20]))
+
+    selected = variants or ["v04_phase4"]
+    unknown = [v for v in selected if v not in _BACKENDS]
+    if unknown:
+        raise ValueError(f"未知后端变体: {unknown}，可用: {list_backends()}")
+
+    settings = load_settings()
+    if force_mock:
+        settings = replace(
+            settings,
+            openai_api_key=None,
+            hunter_primary=replace(settings.hunter_primary, api_key=None),
+            hunter_secondary=replace(settings.hunter_secondary, api_key=None),
+            critic_primary=replace(settings.critic_primary, api_key=None),
+            critic_secondary=replace(settings.critic_secondary, api_key=None),
+            tie_breaker=replace(settings.tie_breaker, api_key=None),
+            incremental_recheck=replace(settings.incremental_recheck, api_key=None),
+        )
+
+    is_mock = settings.use_mock
+    registry = SkillRegistry(settings.skills_dir)
+    kb = HybridKnowledgeBase(settings.kb_dir)
+    probe_router = ModelRouter(settings)
+    model_info = {"mode": "mock_pipeline_test"} if is_mock else probe_router.role_summary()
+
+    judge_client: AsyncOpenAI | None = None
+    judge_model = settings.fast_llm_model or settings.llm_model
+    if use_llm_judge and not is_mock:
+        if settings.openai_api_key:
+            judge_client = AsyncOpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url)
+        else:
+            ep = probe_router.get_endpoint("critic_primary")
+            if ep.api_key:
+                judge_client = AsyncOpenAI(api_key=ep.api_key, base_url=ep.base_url)
+                judge_model = ep.model
+
+    adjudications = load_adjudications(adjudications_path)
+    overrides = repo_overrides or {}
+    repeats = max(1, repeats)
+
+    all_repeat_runs: list[dict[str, list[dict[str, Any]]]] = []
+    adjudication_items_by_id: dict[str, dict[str, Any]] = {}
+
+    with tempfile.TemporaryDirectory(prefix="cra_s0_wt_") as wt_root_str:
+        wt_root = Path(wt_root_str)
+        async with MCPToolHub() as hub:
+            for rep_idx in range(repeats):
+                per_variant: dict[str, list[dict[str, Any]]] = {}
+                for variant in selected:
+                    hub._cache.clear()
+                    backend = _BACKENDS[variant]
+                    sem = asyncio.Semaphore(max(1, case_concurrency))
+
+                    async def _run_case(case: dict[str, Any], idx: int) -> dict[str, Any]:
+                        async with sem:
+                            tracer = ReviewTracer(trace_name=f"s0:{variant}:{case['id']}:r{rep_idx}")
+                            repo_path = _resolve_repo_path(case, repos_dir, overrides)
+                            wt_name = f"r{rep_idx}_{variant}_{idx}_{case['head_sha'][:8]}"
+                            findings: list[dict[str, Any]] = []
+                            meta: dict[str, Any] = {}
+                            try:
+                                with checkout_pr_worktree(repo_path, case["head_sha"], wt_root, wt_name) as wt:
+                                    findings, meta = await backend(wt, case, hub, settings, tracer, registry, kb)
+                            except Exception as exc:  # noqa: BLE001
+                                meta = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+
+                            score, extra_items = await score_real_pr_case(
+                                variant,
+                                case,
+                                findings,
+                                judge_client=judge_client,
+                                judge_model=judge_model,
+                                adjudications=adjudications,
+                            )
+                            for item in extra_items:
+                                adjudication_items_by_id.setdefault(item["adjudication_id"], item)
+                            return {
+                                "score": score,
+                                "trace": tracer.summary(),
+                                "meta": meta,
+                                "findings": findings,
+                            }
+
+                    per_variant[variant] = list(
+                        await asyncio.gather(*(_run_case(c, i) for i, c in enumerate(dataset)))
+                    )
+                all_repeat_runs.append(per_variant)
+
+    per_rep_summaries = [
+        {v: aggregate_single_repeat(v, rep[v]) for v in selected} for rep in all_repeat_runs
+    ]
+    stats = aggregate_repeats(selected, per_rep_summaries)
+    code_sha = _current_code_sha()
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report_md = render_s0_report_markdown(
+        dataset_path=dataset_path,
+        dataset_sha=dataset_sha,
+        dataset=dataset,
+        variants=selected,
+        repeats=repeats,
+        stats=stats,
+        is_mock_pipeline_test=is_mock,
+        model_info=model_info,
+        code_sha=code_sha,
+    )
+    results_payload = {
+        "test_tier": "pipeline_mock_only" if is_mock else "offline_real_eval",
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "code_sha": code_sha,
+        "dataset": str(dataset_path),
+        "dataset_sha256": dataset_sha,
+        "model_info": model_info,
+        "variants": selected,
+        "repeats": repeats,
+        "stats": stats,
+        "per_repeat": per_rep_summaries,
+        "runs": all_repeat_runs,
+    }
+    adj_items = sorted(adjudication_items_by_id.values(), key=lambda x: (x["variant"], x["case_id"], x["adjudication_id"]))
+
+    (out_dir / "s0_report.md").write_text(report_md, encoding="utf-8")
+    (out_dir / "s0_results.json").write_text(json.dumps(results_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "adjudication_queue.json").write_text(
+        json.dumps({"items": adj_items}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    (out_dir / "adjudication_queue.md").write_text(render_adjudication_markdown(adj_items), encoding="utf-8")
+    return results_payload
+
+
+async def apply_adjudications_offline(
+    results_json_path: Path,
+    dataset_path: Path,
+    adjudications_path: Path,
+    out_md_path: Path,
+) -> dict[str, dict[str, Any]]:
+    """不重新调用模型，将人工裁决结果合并回已保存的 s0_results.json 并重算精确率报告。"""
+    saved = json.loads(results_json_path.read_text(encoding="utf-8"))
+    dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
+    by_id = {c["id"]: c for c in dataset}
+    adjudications = load_adjudications(adjudications_path)
+
+    variants: list[str] = saved["variants"]
+    per_rep_summaries: list[dict[str, dict[str, Any]]] = []
+
+    for rep in saved["runs"]:
+        rep_summary: dict[str, dict[str, Any]] = {}
+        for v in variants:
+            updated_runs: list[dict[str, Any]] = []
+            for run in rep[v]:
+                cid = run["score"]["case_id"]
+                case = by_id[cid]
+                new_score, _ = await score_real_pr_case(v, case, run["findings"], adjudications=adjudications)
+                updated_runs.append({**run, "score": new_score})
+            rep_summary[v] = aggregate_single_repeat(v, updated_runs)
+        per_rep_summaries.append(rep_summary)
+
+    stats = aggregate_repeats(variants, per_rep_summaries)
+    md = render_s0_report_markdown(
+        dataset_path=dataset_path,
+        dataset_sha=saved.get("dataset_sha256", compute_sha256(dataset_path)),
+        dataset=dataset,
+        variants=variants,
+        repeats=len(saved["runs"]),
+        stats=stats,
+        is_mock_pipeline_test=(saved.get("test_tier") == "pipeline_mock_only"),
+        model_info=saved.get("model_info", {}),
+        code_sha=saved.get("code_sha", "unknown"),
+    )
+    out_md_path.write_text(md, encoding="utf-8")
+    return stats
+
+
+def _parse_local_repos(specs: list[str]) -> dict[str, Path]:
+    out: dict[str, Path] = {}
+    for spec in specs:
+        if "=" not in spec:
+            raise ValueError(f"--local-repo 需使用 owner/repo=/path 格式，收到: {spec}")
+        slug, p = spec.split("=", 1)
+        out[slug.strip()] = Path(p).resolve()
+    return out
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="S0 真实开源 Python PR 评测运行器")
+    parser.add_argument("--dataset", type=Path, default=DEFAULT_DEV_DATASET)
+    parser.add_argument("--repos-dir", type=Path, default=DEFAULT_REPOS_DIR)
+    parser.add_argument("--local-repo", action="append", default=[], help="覆盖仓库本地路径，格式 owner/repo=/abs/path")
+    parser.add_argument("--variants", default="v04_phase4", help=f"逗号分隔的后端变体，可选：{','.join(list_backends())}")
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--case-concurrency", type=int, default=2)
+    parser.add_argument("--mock", action="store_true", help="仅做管线连通性测试（不产出真实效果指标）")
+    parser.add_argument("--llm-judge", action="store_true", help="在真实评测模式下启用 LLM 裁判比对 fix_diff")
+    parser.add_argument("--allow-unlocked", action="store_true")
+    parser.add_argument("--adjudications", type=Path, default=None, help="已有的人工裁决 JSON 文件")
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_S0_RESULTS_DIR)
+    parser.add_argument(
+        "--apply-adjudications",
+        nargs=2,
+        metavar=("RESULTS_JSON", "ADJUDICATIONS_JSON"),
+        default=None,
+        help="离线将人工裁决应用到已保存结果并重写报告",
+    )
+    args = parser.parse_args()
+
+    if args.apply_adjudications:
+        res_p, adj_p = Path(args.apply_adjudications[0]), Path(args.apply_adjudications[1])
+        out_md = res_p.parent / "s0_report_adjudicated.md"
+        asyncio.run(apply_adjudications_offline(res_p, args.dataset, adj_p, out_md))
+        print(f"[S0 Eval] 人工裁决报告已写入: {out_md}")
+        return
+
+    variants = [v.strip() for v in args.variants.split(",") if v.strip()]
+    overrides = _parse_local_repos(args.local_repo)
+    res = asyncio.run(
+        run_real_pr_eval(
+            dataset_path=args.dataset,
+            repos_dir=args.repos_dir,
+            repo_overrides=overrides,
+            variants=variants,
+            repeats=args.repeats,
+            case_concurrency=args.case_concurrency,
+            force_mock=args.mock,
+            use_llm_judge=args.llm_judge,
+            allow_unlocked=args.allow_unlocked,
+            adjudications_path=args.adjudications,
+            out_dir=args.out_dir,
+        )
+    )
+    print((args.out_dir / "s0_report.md").read_text(encoding="utf-8"))
+    print(f"[S0 Eval] 结果与人工裁决队列已写入: {args.out_dir} (tier={res['test_tier']})")
+
+
+if __name__ == "__main__":
+    main()

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -374,6 +375,7 @@ class _RepoSymbolIndex:
         self.repo = repo
         self.files: dict[str, _IndexedFile] = {}
         self.token_to_files: dict[str, set[str]] = {}
+        self._lock = threading.RLock()
         self._parsers: dict[str, Parser | None] = {
             "python": _make_parser("python"),
             "cpp": _make_parser("cpp"),
@@ -381,6 +383,10 @@ class _RepoSymbolIndex:
 
     def sync(self) -> None:
         """增量同步仓库文件树：未修改文件零磁盘读取，仅对新增/变更文件更新词表并失效旧 AST。"""
+        with self._lock:
+            self._sync_unlocked()
+
+    def _sync_unlocked(self) -> None:
         seen_paths: set[str] = set()
         repo_str = str(self.repo)
         prefix_len = len(repo_str) + 1
@@ -450,33 +456,36 @@ class _RepoSymbolIndex:
                     del self.token_to_files[tok]
 
     def ensure_parsed(self, rec: _IndexedFile) -> None:
-        """惰性构建并缓存单个文件的 Tree-sitter AST 与符号表。"""
-        if rec.symbols is not None and rec.tree is not None and rec.lines is not None:
-            return
-        if rec.source_bytes is None:
-            rec.source_bytes = rec.abs_path.read_bytes()
-        rec.lines = rec.source_bytes.decode("utf-8", errors="replace").splitlines()
-        parser = self._parsers.get(rec.lang)
-        if parser is None:
-            rec.symbols = []
-            rec.def_name_spans = set()
-            return
-        rec.tree = parser.parse(rec.source_bytes)
-        if rec.lang == "python":
-            rec.symbols, rec.def_name_spans = _extract_python_symbols(rec.source_bytes, rec.tree.root_node)
-        else:
-            rec.symbols, rec.def_name_spans = _extract_cpp_symbols(rec.source_bytes, rec.tree.root_node)
+        """惰性构建并缓存单个文件的 Tree-sitter AST 与符号表（线程安全，避免并发共享 tree-sitter Parser）。"""
+        with self._lock:
+            if rec.symbols is not None and rec.tree is not None and rec.lines is not None:
+                return
+            if rec.source_bytes is None:
+                rec.source_bytes = rec.abs_path.read_bytes()
+            rec.lines = rec.source_bytes.decode("utf-8", errors="replace").splitlines()
+            parser = self._parsers.get(rec.lang)
+            if parser is None:
+                rec.symbols = []
+                rec.def_name_spans = set()
+                return
+            rec.tree = parser.parse(rec.source_bytes)
+            if rec.lang == "python":
+                rec.symbols, rec.def_name_spans = _extract_python_symbols(rec.source_bytes, rec.tree.root_node)
+            else:
+                rec.symbols, rec.def_name_spans = _extract_cpp_symbols(rec.source_bytes, rec.tree.root_node)
 
     def candidate_files_for_symbol(self, symbol_name: str) -> list[_IndexedFile]:
         """利用内存倒排词表毫秒级定位包含目标符号 token 的候选文件（按路径字典序稳定返回）。"""
         leaf = symbol_name.split("::")[-1].split(".")[-1].strip()
         if not leaf:
             return []
-        matched_rels = sorted(self.token_to_files.get(leaf, ()))
-        return [self.files[r] for r in matched_rels if r in self.files]
+        with self._lock:
+            matched_rels = sorted(self.token_to_files.get(leaf, ()))
+            return [self.files[r] for r in matched_rels if r in self.files]
 
 
 _REPO_INDEX_POOL: dict[str, _RepoSymbolIndex] = {}
+_REPO_INDEX_POOL_LOCK = threading.Lock()
 MAX_INDEXED_REPOS = 16
 
 
@@ -485,19 +494,21 @@ def _get_repo_index(repo_path: str) -> _RepoSymbolIndex:
     if not repo.is_dir():
         raise ValueError(f"仓库目录不存在: {repo}")
     key = str(repo)
-    idx = _REPO_INDEX_POOL.get(key)
-    if idx is None:
-        if len(_REPO_INDEX_POOL) >= MAX_INDEXED_REPOS:
-            _REPO_INDEX_POOL.pop(next(iter(_REPO_INDEX_POOL)))
-        idx = _RepoSymbolIndex(repo)
-        _REPO_INDEX_POOL[key] = idx
+    with _REPO_INDEX_POOL_LOCK:
+        idx = _REPO_INDEX_POOL.get(key)
+        if idx is None:
+            if len(_REPO_INDEX_POOL) >= MAX_INDEXED_REPOS:
+                _REPO_INDEX_POOL.pop(next(iter(_REPO_INDEX_POOL)))
+            idx = _RepoSymbolIndex(repo)
+            _REPO_INDEX_POOL[key] = idx
     idx.sync()
     return idx
 
 
 def clear_repo_index_cache() -> None:
     """清空内存符号索引池（供单元测试隔离验证使用）。"""
-    _REPO_INDEX_POOL.clear()
+    with _REPO_INDEX_POOL_LOCK:
+        _REPO_INDEX_POOL.clear()
 
 
 def _symbol_matches_query(sym: dict[str, Any], query: str) -> bool:

@@ -10,5 +10,6 @@ review_report.json
 /traces/
 /feedback/
 eval/eval_results.json
+eval/real_prs/repos/
 .cra_review_state.json
 .DS_Store

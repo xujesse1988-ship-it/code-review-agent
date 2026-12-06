@@ -1,0 +1,12 @@
+{
+  "dataset": "holdout.json",
+  "sha256": "27b7e8f0b459d425893d3bb29429c264052e91dcae4c5d284035ddd25cfa63bd",
+  "locked_at": "2026-12-06T02:09:46+00:00",
+  "since": "2025-07-01",
+  "intro_since": "2025-07-01",
+  "seed": 42,
+  "count": 35,
+  "bug_count": 17,
+  "clean_count": 18,
+  "dev_sha256": "a9fcfe010f75f3d00820110c0b11f397b185f73a280a84351e9457e7947d1534"
+}

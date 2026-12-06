@@ -1,0 +1,2056 @@
+[
+  {
+    "id": "aio-libs__aiohttp__bug__pr11885__bcf0a36e",
+    "repo": "aio-libs/aiohttp",
+    "repo_url": "https://github.com/aio-libs/aiohttp.git",
+    "base_sha": "fb93442c0ac4b74c215a67973c05fcfd1ff736e8",
+    "head_sha": "bcf0a36e296d4311ce61df4966ab7ff3cb6635fa",
+    "intro_date": "2026-01-02T22:48:35Z",
+    "is_clean_pr": false,
+    "pr_title": "Improve regex performance (#11885)",
+    "changed_py_files": [
+      "aiohttp/_cookie_helpers.py",
+      "aiohttp/client_middleware_digest_auth.py",
+      "aiohttp/web_request.py"
+    ],
+    "diff_stats": {
+      "files": 6,
+      "py_files": 3,
+      "added": 68,
+      "deleted": 24,
+      "py_added": 24,
+      "py_deleted": 19
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 11885,
+    "pr_body": "",
+    "concern_hints": [
+      "security",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "7d7892044c6fe663a566e78c58e5fd25ac6d57b1",
+      "fix_date": "2026-07-07T21:38:46+01:00",
+      "fix_pr_number": 12984,
+      "fix_message": "Fix Digest challenge with multiple schemes (#12984)",
+      "blamed_files": [
+        "aiohttp/client_middleware_digest_auth.py"
+      ],
+      "blamed_lines": {
+        "aiohttp/client_middleware_digest_auth.py": [
+          55,
+          57,
+          58,
+          59,
+          60,
+          61,
+          63,
+          64,
+          66,
+          68
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/aiohttp/client_middleware_digest_auth.py b/aiohttp/client_middleware_digest_auth.py\nindex 5da92fde..f4904e36 100644\n--- a/aiohttp/client_middleware_digest_auth.py\n+++ b/aiohttp/client_middleware_digest_auth.py\n@@ -52,27 +52,23 @@ DigestFunctions: dict[str, Callable[[bytes], \"hashlib._Hash\"]] = {\n \n # Compile the regex pattern once at module level for performance\n _HEADER_PAIRS_PATTERN = re.compile(\n-    r'(?:^|\\s|,\\s*)(\\w+)\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+))'\n+    r'(?:^|\\s|,\\s*)(\\w+)(?:\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+)))?'\n     if sys.version_info < (3, 11)\n-    else r'(?:^|\\s|,\\s*)((?>\\w+))\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+))'\n-    # +------------|--------|--|-|-|--|----|------|----|--||-----|-> Match valid start/sep\n-    #              +--------|--|-|-|--|----|------|----|--||-----|-> alphanumeric key (atomic\n-    #                       |  | | |  |    |      |    |  ||     |   group reduces backtracking)\n-    #                       +--|-|-|--|----|------|----|--||-----|-> maybe whitespace\n-    #                          | | |  |    |      |    |  ||     |\n-    #                          +-|-|--|----|------|----|--||-----|-> = (delimiter)\n-    #                            +-|--|----|------|----|--||-----|-> maybe whitespace\n-    #                              |  |    |      |    |  ||     |\n-    #                              +--|----|------|----|--||-----|-> group quoted or unquoted\n-    #                                 |    |      |    |  ||     |\n-    #                                 +----|------|----|--||-----|-> if quoted...\n-    #                                      +------|----|--||-----|-> anything but \" or \\\n-    #                                             +----|--||-----|-> escaped characters allowed\n-    #                                                  +--||-----|-> or can be empty string\n-    #                                                     ||     |\n-    #                                                     +|-----|-> if unquoted...\n-    #                                                      +-----|-> anything but , or <space>\n-    #                                                            +-> at least one char req'd\n+    else r'(?:^|\\s|,\\s*)((?>\\w+))(?:\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+)))?'\n+    # +------------|--------|--|--||--|--|----|------|---|---||-----|-> Match valid start/sep\n+    #     "
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "aio-libs__aiohttp__bug__pr11885__bcf0a36e__gt1",
+        "file": "aiohttp/client_middleware_digest_auth.py",
+        "files": [
+          "aiohttp/client_middleware_digest_auth.py"
+        ],
+        "lines": [
+          55,
+          57,
+          58,
+          59,
+          60,
+          61,
+          63,
+          64,
+          66,
+          68
+        ],
+        "description": "[回溯修复 7d789204] Fix Digest challenge with multiple schemes (#12984)",
+        "keywords": [
+          "aiohttp",
+          "client_middleware_digest_auth",
+          "compile",
+          "else",
+          "match",
+          "valid",
+          "start",
+          "sep",
+          "group",
+          "maybe",
+          "whitespace",
+          "quoted"
+        ],
+        "fix_sha": "7d7892044c6fe663a566e78c58e5fd25ac6d57b1",
+        "fix_diff_excerpt": "diff --git a/aiohttp/client_middleware_digest_auth.py b/aiohttp/client_middleware_digest_auth.py\nindex 5da92fde..f4904e36 100644\n--- a/aiohttp/client_middleware_digest_auth.py\n+++ b/aiohttp/client_middleware_digest_auth.py\n@@ -52,27 +52,23 @@ DigestFunctions: dict[str, Callable[[bytes], \"hashlib._Hash\"]] = {\n \n # Compile the regex pattern once at module level for performance\n _HEADER_PAIRS_PATTERN = re.compile(\n-    r'(?:^|\\s|,\\s*)(\\w+)\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+))'\n+    r'(?:^|\\s|,\\s*)(\\w+)(?:\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+)))?'\n     if sys.version_info < (3, 11)\n-    else r'(?:^|\\s|,\\s*)((?>\\w+))\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+))'\n-    # +------------|--------|--|-|-|--|----|------|----|--||-----|-> Match valid start/sep\n-    #              +--------|--|-|-|--|----|------|----|--||-----|-> alphanumeric key (atomic\n-    #                       |  | | |  |    |      |    |  ||     |   group reduces backtracking)\n-    #                       +--|-|-|--|----|------|----|--||-----|-> maybe whitespace\n-    #                          | | |  |    |      |    |  ||     |\n-    #                          +-|-|--|----|------|----|--||-----|-> = (delimiter)\n-    #                            +-|--|----|------|----|--||-----|-> maybe whitespace\n-    #                              |  |    |      |    |  ||     |\n-    #                              +--|----|------|----|--||-----|-> group quoted or unquoted\n-    #                                 |    |      |    |  ||     |\n-    #                                 +----|------|----|--||-----|-> if quoted...\n-    #                                      +------|----|--||-----|-> anything but \" or \\\n-    #                                             +----|--||-----|-> escaped characters allowed\n-    #                                                  +--||-----|-> or can be empty string\n-    #                                                     ||     |\n-    #                                                     +|-----|-> if unquoted...\n-    #                                                      +-----|-> anything but , or <space>\n-    #                                                            +-> at least one char req'd\n+    else r'(?:^|\\s|,\\s*)((?>\\w+))(?:\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+)))?'\n+    # +------------|--------|--|--||--|--|----|------|---|---||-----|-> Match valid start/sep\n+    #     "
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "aio-libs__aiohttp__bug__pr12753__eeb21d08",
+    "repo": "aio-libs/aiohttp",
+    "repo_url": "https://github.com/aio-libs/aiohttp.git",
+    "base_sha": "2c967f85a54764342474e4e3ffc76fa045e90ef9",
+    "head_sha": "eeb21d0819b4d6dfb81faad060254915ec3c0794",
+    "intro_date": "2026-06-01T16:33:15+01:00",
+    "is_clean_pr": false,
+    "pr_title": "Improve ContentLengthError messages to show expected vs received bytes (#12753)",
+    "changed_py_files": [
+      "aiohttp/http_parser.py"
+    ],
+    "diff_stats": {
+      "files": 4,
+      "py_files": 1,
+      "added": 126,
+      "deleted": 2,
+      "py_added": 4,
+      "py_deleted": 1
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 12753,
+    "pr_body": "",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "26fde219b38ab0416f47b8165769d9df3f2ffece",
+      "fix_date": "2026-08-08T16:17:19+01:00",
+      "fix_pr_number": 13349,
+      "fix_message": "Fix parser when paused at end of content-length (#13349)",
+      "blamed_files": [
+        "aiohttp/http_parser.py"
+      ],
+      "blamed_lines": {
+        "aiohttp/http_parser.py": [
+          878,
+          880,
+          881
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/aiohttp/http_parser.py b/aiohttp/http_parser.py\nindex dba6219b..92ad73a5 100644\n--- a/aiohttp/http_parser.py\n+++ b/aiohttp/http_parser.py\n@@ -914,11 +914,20 @@ class HttpPayloadParser:\n             self.done = True\n             self._eof_pending = False\n         elif self._type == ParseState.PARSE_LENGTH:\n-            received = self._length_expected - self._length\n-            raise ContentLengthError(\n-                f\"Not enough data to satisfy content length header \"\n-                f\"(received {received} of {self._length_expected} bytes).\"\n-            )\n+            if self._length:\n+                received = self._length_expected - self._length\n+                raise ContentLengthError(\n+                    f\"Not enough data to satisfy content length header \"\n+                    f\"(received {received} of {self._length_expected} bytes).\"\n+                )\n+            # Body has already been received, but parser paused.\n+            while self._more_data_available:\n+                if self._paused:\n+                    self._paused = False\n+                    return  # Will resume via feed_data(b\"\") later\n+                self._more_data_available = self.payload.feed_data(b\"\")\n+            self.payload.feed_eof()\n+            self.done = True\n         elif self._type == ParseState.PARSE_CHUNKED:\n             raise TransferEncodingError(\n                 \"Not enough data to satisfy transfer length header.\"\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "aio-libs__aiohttp__bug__pr12753__eeb21d08__gt1",
+        "file": "aiohttp/http_parser.py",
+        "files": [
+          "aiohttp/http_parser.py"
+        ],
+        "lines": [
+          878,
+          880,
+          881
+        ],
+        "description": "[回溯修复 26fde219] Fix parser when paused at end of content-length (#13349)",
+        "keywords": [
+          "received",
+          "length",
+          "aiohttp",
+          "http_parser",
+          "_length_expected",
+          "content",
+          "_length",
+          "raise",
+          "enough",
+          "data",
+          "satisfy",
+          "header"
+        ],
+        "fix_sha": "26fde219b38ab0416f47b8165769d9df3f2ffece",
+        "fix_diff_excerpt": "diff --git a/aiohttp/http_parser.py b/aiohttp/http_parser.py\nindex dba6219b..92ad73a5 100644\n--- a/aiohttp/http_parser.py\n+++ b/aiohttp/http_parser.py\n@@ -914,11 +914,20 @@ class HttpPayloadParser:\n             self.done = True\n             self._eof_pending = False\n         elif self._type == ParseState.PARSE_LENGTH:\n-            received = self._length_expected - self._length\n-            raise ContentLengthError(\n-                f\"Not enough data to satisfy content length header \"\n-                f\"(received {received} of {self._length_expected} bytes).\"\n-            )\n+            if self._length:\n+                received = self._length_expected - self._length\n+                raise ContentLengthError(\n+                    f\"Not enough data to satisfy content length header \"\n+                    f\"(received {received} of {self._length_expected} bytes).\"\n+                )\n+            # Body has already been received, but parser paused.\n+            while self._more_data_available:\n+                if self._paused:\n+                    self._paused = False\n+                    return  # Will resume via feed_data(b\"\") later\n+                self._more_data_available = self.payload.feed_data(b\"\")\n+            self.payload.feed_eof()\n+            self.done = True\n         elif self._type == ParseState.PARSE_CHUNKED:\n             raise TransferEncodingError(\n                 \"Not enough data to satisfy transfer length header.\"\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "aio-libs__aiohttp__bug__pr12817__69344c6e",
+    "repo": "aio-libs/aiohttp",
+    "repo_url": "https://github.com/aio-libs/aiohttp.git",
+    "base_sha": "24cb57bb8755ac795224db2e24d5baf6c4735812",
+    "head_sha": "69344c6efa3e5dd80b1c88079fa06d4e902a3b83",
+    "intro_date": "2026-06-05T23:33:56+01:00",
+    "is_clean_pr": false,
+    "pr_title": "Improve websocket checks (#12817)",
+    "changed_py_files": [
+      "aiohttp/_websocket/reader_py.py"
+    ],
+    "diff_stats": {
+      "files": 3,
+      "py_files": 1,
+      "added": 98,
+      "deleted": 13,
+      "py_added": 29,
+      "py_deleted": 13
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 12817,
+    "pr_body": "",
+    "concern_hints": [
+      "concurrency_resource",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "8c8906a19f64e52ef6a7d44d65217eb3c5af413f",
+      "fix_date": "2026-08-19T02:21:53+01:00",
+      "fix_pr_number": 13415,
+      "fix_message": "Fix oversized frames on websocket messages (#13415)",
+      "blamed_files": [
+        "aiohttp/_websocket/reader_py.py"
+      ],
+      "blamed_lines": {
+        "aiohttp/_websocket/reader_py.py": [
+          445,
+          446,
+          449
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/aiohttp/_websocket/reader_py.py b/aiohttp/_websocket/reader_py.py\nindex 6160206a..40dda00d 100644\n--- a/aiohttp/_websocket/reader_py.py\n+++ b/aiohttp/_websocket/reader_py.py\n@@ -466,11 +466,14 @@ class WebSocketReader:\n                     OP_CODE_BINARY,\n                     OP_CODE_CONTINUATION,\n                 }:\n-                    projected_size = self._payload_bytes_to_read + len(self._partial)\n-                    if projected_size >= self._max_msg_size:\n+                    # partial_len declared in reader_c.pxd to keep it in C.\n+                    partial_len = len(self._partial)\n+                    # payload_bytes_to_read is a signed 64-bit C value,\n+                    # use subtraction here to avoid an integer overflow.\n+                    if self._payload_bytes_to_read >= self._max_msg_size - partial_len:\n                         raise WebSocketError(\n                             WSCloseCode.MESSAGE_TOO_BIG,\n-                            f\"Message size {projected_size} \"\n+                            f\"Message size {int(self._payload_bytes_to_read) + partial_len} \"\n                             f\"exceeds limit {self._max_msg_size}\",\n                         )\n \n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "aio-libs__aiohttp__bug__pr12817__69344c6e__gt1",
+        "file": "aiohttp/_websocket/reader_py.py",
+        "files": [
+          "aiohttp/_websocket/reader_py.py"
+        ],
+        "lines": [
+          445,
+          446,
+          449
+        ],
+        "description": "[回溯修复 8c8906a1] Fix oversized frames on websocket messages (#13415)",
+        "keywords": [
+          "aiohttp",
+          "_websocket",
+          "reader_py",
+          "partial_len",
+          "projected_size",
+          "_payload_bytes_to_read",
+          "_max_msg_size",
+          "len",
+          "_partial",
+          "message",
+          "size",
+          "oversized"
+        ],
+        "fix_sha": "8c8906a19f64e52ef6a7d44d65217eb3c5af413f",
+        "fix_diff_excerpt": "diff --git a/aiohttp/_websocket/reader_py.py b/aiohttp/_websocket/reader_py.py\nindex 6160206a..40dda00d 100644\n--- a/aiohttp/_websocket/reader_py.py\n+++ b/aiohttp/_websocket/reader_py.py\n@@ -466,11 +466,14 @@ class WebSocketReader:\n                     OP_CODE_BINARY,\n                     OP_CODE_CONTINUATION,\n                 }:\n-                    projected_size = self._payload_bytes_to_read + len(self._partial)\n-                    if projected_size >= self._max_msg_size:\n+                    # partial_len declared in reader_c.pxd to keep it in C.\n+                    partial_len = len(self._partial)\n+                    # payload_bytes_to_read is a signed 64-bit C value,\n+                    # use subtraction here to avoid an integer overflow.\n+                    if self._payload_bytes_to_read >= self._max_msg_size - partial_len:\n                         raise WebSocketError(\n                             WSCloseCode.MESSAGE_TOO_BIG,\n-                            f\"Message size {projected_size} \"\n+                            f\"Message size {int(self._payload_bytes_to_read) + partial_len} \"\n                             f\"exceeds limit {self._max_msg_size}\",\n                         )\n \n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "aio-libs__aiohttp__bug__pr14007__b40c40e1",
+    "repo": "aio-libs/aiohttp",
+    "repo_url": "https://github.com/aio-libs/aiohttp.git",
+    "base_sha": "92d2a43f2d1affdf13d41306d3bf59a6fe3e8701",
+    "head_sha": "b40c40e1608d1edcdc22b4141832eff2a098a5b0",
+    "intro_date": "2026-10-10T12:47:56-10:00",
+    "is_clean_pr": false,
+    "pr_title": "Ignore RSV1 on websocket control frames (#14007)",
+    "changed_py_files": [
+      "aiohttp/_websocket/reader_py.py"
+    ],
+    "diff_stats": {
+      "files": 5,
+      "py_files": 1,
+      "added": 30,
+      "deleted": 16,
+      "py_added": 4,
+      "py_deleted": 9
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 14007,
+    "pr_body": "",
+    "concern_hints": [
+      "concurrency_resource",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "708528592b1a8fdfc1cbe0d81fe4417693f0bb5d",
+      "fix_date": "2026-10-11T10:10:00-10:00",
+      "fix_pr_number": 14016,
+      "fix_message": "Fail the websocket connection on RSV1 control frames (#14016)",
+      "blamed_files": [
+        "aiohttp/_websocket/reader_py.py"
+      ],
+      "blamed_lines": {
+        "aiohttp/_websocket/reader_py.py": [
+          485,
+          486,
+          487,
+          490
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/aiohttp/_websocket/reader_py.py b/aiohttp/_websocket/reader_py.py\nindex 26587a19..659e97f6 100644\n--- a/aiohttp/_websocket/reader_py.py\n+++ b/aiohttp/_websocket/reader_py.py\n@@ -482,12 +482,17 @@ class WebSocketReader:\n                     )\n \n                 # Control frames (opcode > 0x7) may be interleaved between the\n-                # fragments of a data message, so they must not touch the\n-                # compression state. RSV1 on them is ignored for interop:\n-                # some clients set it, and they are never decompressed.\n+                # fragments of a data message and never carry the per-message\n+                # compressed bit, so they must not touch the compression state.\n                 # https://datatracker.ietf.org/doc/html/rfc6455#section-5.4\n                 # https://datatracker.ietf.org/doc/html/rfc7692#section-6.1\n-                if opcode <= 0x7:\n+                if opcode > 0x7:\n+                    if rsv1:\n+                        raise WebSocketError(\n+                            WSCloseCode.PROTOCOL_ERROR,\n+                            \"Received frame with non-zero reserved bits\",\n+                        )\n+                else:\n                     # Set compress status if last package is FIN\n                     # OR set compress status if this is first fragment\n                     # Raise error if not first fragment with rsv1 = 0x1\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "aio-libs__aiohttp__bug__pr14007__b40c40e1__gt1",
+        "file": "aiohttp/_websocket/reader_py.py",
+        "files": [
+          "aiohttp/_websocket/reader_py.py"
+        ],
+        "lines": [
+          485,
+          486,
+          487,
+          490
+        ],
+        "description": "[回溯修复 70852859] Fail the websocket connection on RSV1 control frames (#14016)",
+        "keywords": [
+          "rsv1",
+          "aiohttp",
+          "_websocket",
+          "reader_py",
+          "opcode",
+          "message",
+          "they",
+          "set",
+          "control",
+          "frames",
+          "fragments",
+          "data"
+        ],
+        "fix_sha": "708528592b1a8fdfc1cbe0d81fe4417693f0bb5d",
+        "fix_diff_excerpt": "diff --git a/aiohttp/_websocket/reader_py.py b/aiohttp/_websocket/reader_py.py\nindex 26587a19..659e97f6 100644\n--- a/aiohttp/_websocket/reader_py.py\n+++ b/aiohttp/_websocket/reader_py.py\n@@ -482,12 +482,17 @@ class WebSocketReader:\n                     )\n \n                 # Control frames (opcode > 0x7) may be interleaved between the\n-                # fragments of a data message, so they must not touch the\n-                # compression state. RSV1 on them is ignored for interop:\n-                # some clients set it, and they are never decompressed.\n+                # fragments of a data message and never carry the per-message\n+                # compressed bit, so they must not touch the compression state.\n                 # https://datatracker.ietf.org/doc/html/rfc6455#section-5.4\n                 # https://datatracker.ietf.org/doc/html/rfc7692#section-6.1\n-                if opcode <= 0x7:\n+                if opcode > 0x7:\n+                    if rsv1:\n+                        raise WebSocketError(\n+                            WSCloseCode.PROTOCOL_ERROR,\n+                            \"Received frame with non-zero reserved bits\",\n+                        )\n+                else:\n                     # Set compress status if last package is FIN\n                     # OR set compress status if this is first fragment\n                     # Raise error if not first fragment with rsv1 = 0x1\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "aio-libs__aiohttp__clean__pr11716__1fbb1bb2",
+    "repo": "aio-libs/aiohttp",
+    "repo_url": "https://github.com/aio-libs/aiohttp.git",
+    "base_sha": "f48869bfe3c3bb95f2c3749d1bea9825939036e5",
+    "head_sha": "1fbb1bb23e5d7ef81f1df82489c17651196deb4d",
+    "intro_date": "2025-10-27T20:57:46Z",
+    "is_clean_pr": true,
+    "pr_title": "Cleanup TYPE_CHECKING variables (#11716)",
+    "changed_py_files": [
+      "aiohttp/abc.py",
+      "aiohttp/client.py",
+      "aiohttp/client_exceptions.py",
+      "aiohttp/client_reqrep.py",
+      "aiohttp/connector.py",
+      "aiohttp/http_exceptions.py",
+      "aiohttp/payload.py",
+      "aiohttp/typedefs.py",
+      "aiohttp/web.py",
+      "aiohttp/web_app.py",
+      "aiohttp/web_response.py",
+      "aiohttp/web_runner.py",
+      "aiohttp/web_urldispatcher.py",
+      "aiohttp/worker.py"
+    ],
+    "diff_stats": {
+      "files": 15,
+      "py_files": 14,
+      "added": 73,
+      "deleted": 154,
+      "py_added": 71,
+      "py_deleted": 152
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 11716,
+    "pr_body": "",
+    "concern_hints": [
+      "security",
+      "interface_contract"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "aio-libs__aiohttp__clean__pr12073__5efc6c89",
+    "repo": "aio-libs/aiohttp",
+    "repo_url": "https://github.com/aio-libs/aiohttp.git",
+    "base_sha": "11cb58a962d9cdc4965f900be8d0aa4ad8b8fcdd",
+    "head_sha": "5efc6c89616ebfe16020f28d482b8ba5cd3d811e",
+    "intro_date": "2026-02-19T22:37:40Z",
+    "is_clean_pr": true,
+    "pr_title": "Specify types in set_parser() (#12073)",
+    "changed_py_files": [
+      "aiohttp/client_proto.py"
+    ],
+    "diff_stats": {
+      "files": 1,
+      "py_files": 1,
+      "added": 10,
+      "deleted": 9,
+      "py_added": 10,
+      "py_deleted": 9
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 12073,
+    "pr_body": "",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "aio-libs__aiohttp__clean__pr12402__129ef25e",
+    "repo": "aio-libs/aiohttp",
+    "repo_url": "https://github.com/aio-libs/aiohttp.git",
+    "base_sha": "3bfd03abe13239c497a9f5037c367bdb7d27aace",
+    "head_sha": "129ef25e0fe302d4ffbfae8f5ef3f2af05efeca2",
+    "intro_date": "2026-04-20T19:21:36+01:00",
+    "is_clean_pr": true,
+    "pr_title": "Backport more pytest-asyncio changes (#12402)",
+    "changed_py_files": [
+      "aiohttp/pytest_plugin.py"
+    ],
+    "diff_stats": {
+      "files": 22,
+      "py_files": 1,
+      "added": 787,
+      "deleted": 1388,
+      "py_added": 4,
+      "py_deleted": 2
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 12402,
+    "pr_body": "",
+    "concern_hints": [
+      "concurrency_resource",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "aio-libs__aiohttp__clean__pr13738__8b010057",
+    "repo": "aio-libs/aiohttp",
+    "repo_url": "https://github.com/aio-libs/aiohttp.git",
+    "base_sha": "1ea452383b8190dfc62c922fb34d671ff8343ce5",
+    "head_sha": "8b0100572936df28977b9de8a6cc7e464c0b521e",
+    "intro_date": "2026-09-16T10:34:27-05:00",
+    "is_clean_pr": true,
+    "pr_title": "Add client_max_fields option to Application (#13738)",
+    "changed_py_files": [
+      "aiohttp/web_app.py",
+      "aiohttp/web_request.py",
+      "aiohttp/web_runner.py"
+    ],
+    "diff_stats": {
+      "files": 12,
+      "py_files": 3,
+      "added": 307,
+      "deleted": 22,
+      "py_added": 46,
+      "py_deleted": 13
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 13738,
+    "pr_body": "",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "celery__celery__bug__pr10527__a7d9c796",
+    "repo": "celery/celery",
+    "repo_url": "https://github.com/celery/celery.git",
+    "base_sha": "a277d3d673fe7ab4b794b50ce3bc86d7ca7742d7",
+    "head_sha": "a7d9c79688d3b5dd527fe2b2228b3041a6a602ac",
+    "intro_date": "2026-09-03T13:37:29-04:00",
+    "is_clean_pr": false,
+    "pr_title": "[Bug] chord hangs when a member is revoked through app.control.revoke (#10527)",
+    "changed_py_files": [
+      "celery/worker/control.py",
+      "celery/worker/request.py"
+    ],
+    "diff_stats": {
+      "files": 5,
+      "py_files": 2,
+      "added": 335,
+      "deleted": 14,
+      "py_added": 38,
+      "py_deleted": 5
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 10527,
+    "pr_body": "* pass the local Request to mark_as_revoked in control revoke\n\ncontrol revoke marks the task REVOKED in the backend but never passed\nthe worker's Request, so mark_as_revoked skips chord bookkeeping and\na chord that lost a member to revoke keeps waiting on it forever.\nLook the request up with _find_requests_by_id and pass it through;\nunknown task ids get None and behave like before.\n\n* exercise the real chord bookkeeping path in the revoke regression test\n\nBuild a real Request from a task message carrying chord metadata and\nrun mark_as_revoked against the real backend instead of a fully\nmocked request. This catches regressions in the chord bookkeeping\ncall itself and asserts the REVOKED state is reported to\non_chord_part_return.\n\n* cover the revoke chord bookkeeping path with a real backend and add a smoke test\n\nThe regression test now stores the chord group and counter in a real\nbackend and asserts the counter advances when a locally-known chord\nmember is revoked, instead of observing a mocked on_chord_part_return.\nA smoke test runs a real chord on a worker, revokes a reserved member\nthrough the control command, and verifies the chord reaches a terminal\nstate instead of hanging.\n\n* avoid double-reporting revoked chord members\n\nA revoke without terminate leaves running tasks alone, so active requests\nare no longer passed to mark_as_revoked: they report their own result\nwhen they finish. Locally known requests are now flagged once the control\ncommand has stored the REVOKED state, so the announce that runs when the\nworker discards them does not run the chord bookkeeping a second time.\nRepeating the control command no longer counts the member again.\n\n* cover the backend failure path in the revoke bookkeeping tests\n\nWhen mark_as_revoked raises the request must stay unflagged so the\ndiscard announce retries the chord bookkeeping instead of skipping it,\notherwise a transient backend error could drop the member.\n\nMove the closing paren of the patch.object call onto its own line so\nthe continuation line no longer shares its indent with the with body.\n\n* route revoke bookkeeping through the request's own task backend\n\nA task may override its backend, so writing the revoke to the app\nbackend and then skipping the announce leaves a chord on a custom\ntask backend unaccounted for. Use request.task.backend when the\nrequest is known and add a regression test for that case.\n\n---------\nCo-authored-by: Asif Saif Uddin {\"Auvi\":\"অভি\"} <auvipy@gmail.com>",
+    "concern_hints": [
+      "security",
+      "concurrency_resource",
+      "interface_contract"
+    ],
+    "backtrack": {
+      "method": "revert",
+      "fix_sha": "a6bc479c51e5212c0e888cdd302b9a60f1ea58f5",
+      "fix_date": "2026-09-09T12:04:41+07:00",
+      "fix_pr_number": 10564,
+      "fix_message": "Revert \"[Bug] chord hangs when a member is revoked through app.control.revoke\" (#10564)",
+      "blamed_files": [
+        "celery/worker/control.py",
+        "celery/worker/request.py"
+      ],
+      "blamed_lines": {
+        "celery/worker/control.py": [],
+        "celery/worker/request.py": []
+      },
+      "fix_diff_excerpt": "diff --git a/celery/worker/control.py b/celery/worker/control.py\nindex b28ec59..1ccb3b1 100644\n--- a/celery/worker/control.py\n+++ b/celery/worker/control.py\n@@ -215,44 +215,19 @@ def _revoke(state, task_ids, terminate=False, signal=None, **kwargs):\n     size = len(task_ids)\n     terminated = set()\n \n-    # Repeating the control command must not repeat the chord bookkeeping\n-    # for members that were already accounted for.\n-    unrevoked_ids = {\n-        task_id for task_id in task_ids if task_id not in worker_state.revoked\n-    }\n     worker_state.revoked.update(task_ids)\n-\n-    # pass locally-known requests so the backend can run chord bookkeeping.\n-    # A revoke without terminate does not stop tasks that are already\n-    # executing, so active requests are excluded here: they will report\n-    # their real result when they finish. With terminate=True the active\n-    # requests are being stopped, so passing them is safe.\n-    requests_by_id = {\n-        request.id: request\n-        for request in _find_requests_by_id(unrevoked_ids)\n-        if terminate or request not in worker_state.active_requests\n-    }\n+    requests_by_id = {request.id: request for request in _find_requests_by_id(task_ids)}\n \n     for task_id in task_ids:\n         request = requests_by_id.get(task_id)\n-        # A task may override its backend. Route the revoke bookkeeping\n-        # through the request's own backend so a chord tracked by a custom\n-        # task backend is accounted for in the right place. Tasks unknown\n-        # to this worker fall back to the app backend.\n-        backend = request.task.backend if request is not None else state.app.backend\n+        if request and request in worker_state.active_requests:\n+            continue\n+        # Tasks may override their backend.\n+        backend = request.task.backend if request else state.app.backend\n         try:\n-            backend.mark_as_revoked(\n-                task_id, reason='revoked', store_result=True,\n-                request=request)\n+            backend.mark_as_revoked(task_id, reason='revoked', store_result=True)\n         except Exception as exc:\n             logger.warning('Failed to mark task %s as revoked in backend: %s', task_id, exc)\n-        else:\n-            if request is not None:\n-                # The backend has stored the member result and updated the\n-                # chord bookkeeping. Flag t"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "celery__celery__bug__pr10527__a7d9c796__gt1",
+        "file": "celery/worker/control.py",
+        "files": [
+          "celery/worker/control.py",
+          "celery/worker/request.py"
+        ],
+        "lines": [],
+        "description": "[回溯修复 a6bc479c] Revert \"[Bug] chord hangs when a member is revoked through app.control.revoke\" (#10564)（影响文件: celery/worker/control.py, celery/worker/request.py）",
+        "keywords": [
+          "request",
+          "backend",
+          "revoked",
+          "task_id",
+          "control",
+          "task_ids",
+          "chord",
+          "task",
+          "app",
+          "worker",
+          "revoke",
+          "tasks"
+        ],
+        "fix_sha": "a6bc479c51e5212c0e888cdd302b9a60f1ea58f5",
+        "fix_diff_excerpt": "diff --git a/celery/worker/control.py b/celery/worker/control.py\nindex b28ec59..1ccb3b1 100644\n--- a/celery/worker/control.py\n+++ b/celery/worker/control.py\n@@ -215,44 +215,19 @@ def _revoke(state, task_ids, terminate=False, signal=None, **kwargs):\n     size = len(task_ids)\n     terminated = set()\n \n-    # Repeating the control command must not repeat the chord bookkeeping\n-    # for members that were already accounted for.\n-    unrevoked_ids = {\n-        task_id for task_id in task_ids if task_id not in worker_state.revoked\n-    }\n     worker_state.revoked.update(task_ids)\n-\n-    # pass locally-known requests so the backend can run chord bookkeeping.\n-    # A revoke without terminate does not stop tasks that are already\n-    # executing, so active requests are excluded here: they will report\n-    # their real result when they finish. With terminate=True the active\n-    # requests are being stopped, so passing them is safe.\n-    requests_by_id = {\n-        request.id: request\n-        for request in _find_requests_by_id(unrevoked_ids)\n-        if terminate or request not in worker_state.active_requests\n-    }\n+    requests_by_id = {request.id: request for request in _find_requests_by_id(task_ids)}\n \n     for task_id in task_ids:\n         request = requests_by_id.get(task_id)\n-        # A task may override its backend. Route the revoke bookkeeping\n-        # through the request's own backend so a chord tracked by a custom\n-        # task backend is accounted for in the right place. Tasks unknown\n-        # to this worker fall back to the app backend.\n-        backend = request.task.backend if request is not None else state.app.backend\n+        if request and request in worker_state.active_requests:\n+            continue\n+        # Tasks may override their backend.\n+        backend = request.task.backend if request else state.app.backend\n         try:\n-            backend.mark_as_revoked(\n-                task_id, reason='revoked', store_result=True,\n-                request=request)\n+            backend.mark_as_revoked(task_id, reason='revoked', store_result=True)\n         except Exception as exc:\n             logger.warning('Failed to mark task %s as revoked in backend: %s', task_id, exc)\n-        else:\n-            if request is not None:\n-                # The backend has stored the member result and updated the\n-                # chord bookkeeping. Flag t"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "celery__celery__bug__pr10743__508c1129",
+    "repo": "celery/celery",
+    "repo_url": "https://github.com/celery/celery.git",
+    "base_sha": "9258b0bb045d19ba63d9a023193e6b517536fd7c",
+    "head_sha": "508c1129269d2b1baffc516d8f5c05da06273ef0",
+    "intro_date": "2026-10-03T13:43:34+01:00",
+    "is_clean_pr": false,
+    "pr_title": "Fix geometric message bloat in a chain of implicit chords (#10743)",
+    "changed_py_files": [
+      "celery/canvas.py"
+    ],
+    "diff_stats": {
+      "files": 5,
+      "py_files": 1,
+      "added": 222,
+      "deleted": 8,
+      "py_added": 45,
+      "py_deleted": 2
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 10743,
+    "pr_body": "* Fix geometric message bloat in a chain of implicit chords\n\nchain(group, task, group, task, ...) nests the rest of the chain into each\nchord body, and every header task carries a copy of the body, so the first\nmessage grows by (header size + 2) per group. Split a chain body when the\nchain is prepared: the first body task stays the body, the rest become\nsteps of the chain.\n\n* Keep chain bodies whole when freezing\n\nFreezing assigns ids to the tasks in place and discards the prepared\nlist, so splitting a chord body there left the tail of the body chain\nwithout ids and out of the chain. Split only when preparing a run,\nwhich always clones.\n\n* Make the header task that fires a chord body its parent\n\nchord.apply_async and chord.run copied the chord's own parent_id onto\nthe body. A chain body dropped it again in _chain.run, so its first\ntask got the header task that fired it as parent; a task body kept it\nand reported the step before the chord instead. The body now never\nreceives the chord's parent_id, and the header tasks still do.\n\n* Keep a split chord body's chain options on its first task\n\nApply the body chain's own options to the task that stays in the chord,\nas _chain.run does when the chain runs whole. Add tests for canvas reuse,\nlink_error on the body, chain-body chords as first and last step, task_id\nafter an implicit chord and parent_id of a plain-task body, loosen the\nsize test to a bound, and add changelog entries.\n\n* Propagate a chord header failure down the chain after a split body\n\nWith the body split, the chord callback is the body's first task and the\nsteps after it are its chain continuation. chord_error_from_stack marked\nonly the callback failed, so those steps stayed pending and anything\nwaiting on their ids hung. Pass the callback's chain to\nfail_from_current_stack so mark_as_failure walks it.\n\n---------\n\nCo-authored-by: Asif Saif Uddin {\"Auvi\":\"অভি\"} <auvipy@gmail.com>",
+    "concern_hints": [
+      "security",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "6cb6ff92992d7645e173849d45572bf507d05fa8",
+      "fix_date": "2026-10-13T12:00:23+05:30",
+      "fix_pr_number": 10824,
+      "fix_message": "Avoid geometric message growth in standalone chord bodies (#10824)",
+      "blamed_files": [
+        "celery/canvas.py"
+      ],
+      "blamed_lines": {
+        "celery/canvas.py": [
+          1287,
+          1288,
+          1289,
+          1290,
+          1291,
+          1292,
+          1293,
+          1294,
+          1295
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/celery/canvas.py b/celery/canvas.py\nindex a1acd7a..b9c76a4 100644\n--- a/celery/canvas.py\n+++ b/celery/canvas.py\n@@ -1091,6 +1091,29 @@ class _chain(Signature):\n                 task.link_error(sig)\n         return tasks\n \n+    def _unroll_chords(self, app=None):\n+        \"\"\"Split nested chord bodies before freezing.\n+\n+        This mutates the chain in place; call it only on an execution copy.\n+        \"\"\"\n+        app = app or self.app\n+        if self._use_link or (self._use_link is None and app.conf.task_protocol == 1):\n+            # A failed header needs the whole body to reach the final result\n+            # when callbacks, rather than the chain message field, link tasks.\n+            return\n+        pending = deque(self.tasks)\n+        tasks = []\n+        while pending:\n+            task = pending.popleft()\n+            if isinstance(task, _chain):\n+                task = task.clone()\n+                task._unroll_chords(app)\n+            if isinstance(task, _chord) and _is_chain_led_by_task(task.body):\n+                pending.extendleft(reversed(task._unroll_body()))\n+            else:\n+                tasks.append(task)\n+        self.tasks = tasks\n+\n     def apply_async(self, args=None, kwargs=None, **options):\n         # python is best at unpacking kwargs, so .run is here to do that.\n         args = args if args else ()\n@@ -1284,15 +1307,9 @@ class _chain(Signature):\n                     continue\n \n             if clone and isinstance(task, chord) and _is_chain_led_by_task(task.body):\n-                # chord(header, chain(a, b, c)) -> chord(header, a), b, c\n-                # Every header task carries a copy of the body, so a body\n-                # holding the rest of the chain is copied once per header\n-                # task, at every chord. Freezing (clone=False) assigns ids\n-                # to the tasks in place and keeps the chain as written.\n-                task = task.clone()\n-                body_tasks = task.body.unchain_tasks()\n-                task.body = body_tasks[0].clone(**_first_task_options(task.body))\n-                steps_extend([task, *body_tasks[1:]])\n+                # Freezing (clone=False) assigns ids to the tasks in place\n+                # and keeps the chain as written.\n+                steps_extend(task._unroll_body())\n                 continue\n \n             # first task gets partial args from chain\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "celery__celery__bug__pr10743__508c1129__gt1",
+        "file": "celery/canvas.py",
+        "files": [
+          "celery/canvas.py"
+        ],
+        "lines": [
+          1287,
+          1288,
+          1289,
+          1290,
+          1291,
+          1292,
+          1293,
+          1294,
+          1295
+        ],
+        "description": "[回溯修复 6cb6ff92] Avoid geometric message growth in standalone chord bodies (#10824)",
+        "keywords": [
+          "task",
+          "tasks",
+          "chord",
+          "body",
+          "chain",
+          "app",
+          "clone",
+          "header",
+          "args",
+          "celery",
+          "canvas",
+          "pending"
+        ],
+        "fix_sha": "6cb6ff92992d7645e173849d45572bf507d05fa8",
+        "fix_diff_excerpt": "diff --git a/celery/canvas.py b/celery/canvas.py\nindex a1acd7a..b9c76a4 100644\n--- a/celery/canvas.py\n+++ b/celery/canvas.py\n@@ -1091,6 +1091,29 @@ class _chain(Signature):\n                 task.link_error(sig)\n         return tasks\n \n+    def _unroll_chords(self, app=None):\n+        \"\"\"Split nested chord bodies before freezing.\n+\n+        This mutates the chain in place; call it only on an execution copy.\n+        \"\"\"\n+        app = app or self.app\n+        if self._use_link or (self._use_link is None and app.conf.task_protocol == 1):\n+            # A failed header needs the whole body to reach the final result\n+            # when callbacks, rather than the chain message field, link tasks.\n+            return\n+        pending = deque(self.tasks)\n+        tasks = []\n+        while pending:\n+            task = pending.popleft()\n+            if isinstance(task, _chain):\n+                task = task.clone()\n+                task._unroll_chords(app)\n+            if isinstance(task, _chord) and _is_chain_led_by_task(task.body):\n+                pending.extendleft(reversed(task._unroll_body()))\n+            else:\n+                tasks.append(task)\n+        self.tasks = tasks\n+\n     def apply_async(self, args=None, kwargs=None, **options):\n         # python is best at unpacking kwargs, so .run is here to do that.\n         args = args if args else ()\n@@ -1284,15 +1307,9 @@ class _chain(Signature):\n                     continue\n \n             if clone and isinstance(task, chord) and _is_chain_led_by_task(task.body):\n-                # chord(header, chain(a, b, c)) -> chord(header, a), b, c\n-                # Every header task carries a copy of the body, so a body\n-                # holding the rest of the chain is copied once per header\n-                # task, at every chord. Freezing (clone=False) assigns ids\n-                # to the tasks in place and keeps the chain as written.\n-                task = task.clone()\n-                body_tasks = task.body.unchain_tasks()\n-                task.body = body_tasks[0].clone(**_first_task_options(task.body))\n-                steps_extend([task, *body_tasks[1:]])\n+                # Freezing (clone=False) assigns ids to the tasks in place\n+                # and keeps the chain as written.\n+                steps_extend(task._unroll_body())\n                 continue\n \n             # first task gets partial args from chain\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "celery__celery__bug__pr10756__0d8514c6",
+    "repo": "celery/celery",
+    "repo_url": "https://github.com/celery/celery.git",
+    "base_sha": "e0dfab2d06b5c0b42d2df049f1f1106cc76fba5a",
+    "head_sha": "0d8514c694848531b4ace60531798ea4d385326d",
+    "intro_date": "2026-10-03T16:48:35+06:00",
+    "is_clean_pr": false,
+    "pr_title": "Fix(utils): don't cut regen iteration short when consumed elsewhere mid-loop (#10756)",
+    "changed_py_files": [
+      "celery/utils/functional.py"
+    ],
+    "diff_stats": {
+      "files": 3,
+      "py_files": 1,
+      "added": 80,
+      "deleted": 2,
+      "py_added": 34,
+      "py_deleted": 2
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 10756,
+    "pr_body": "* fix(utils): don't cut regen iteration short when consumed elsewhere mid-loop\n\nIterating a regen while something else (len(), indexing, a nested loop)\nexhausted its underlying iterator ended the outer loop early because\n__iter__ relied on the shared __done flag. Track a per-iterator index\ninto the consumed items instead.\n\n* fix(utils): keep regen iteration lazy over already-concretised items\n\nThe previous commit made __iter__ look ahead whenever it reached the last\nconcretised item, pulling one more item from the generator than before.\nGenerator chord headers go through several regen layers, so the extra\nlook-ahead unrolled the header too early (test_chord::test_generator[3]).\nOnly look ahead once this iterator pulls from the underlying iterator.\n\n* test(canvas): add integration test for iterating a generator group's tasks\n\nIterating group.tasks while len() consumes the rest of the generator used\nto stop after the first task (#10755). Cover it with a real worker, as\nrequested in review.\n\n---------\n\nCo-authored-by: Asif Saif Uddin {\"Auvi\":\"অভি\"} <auvipy@gmail.com>",
+    "concern_hints": [
+      "security",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "a49e5092aacc7de8cf6fd94a6525bf2cfce49d09",
+      "fix_date": "2026-10-12T20:26:25+07:00",
+      "fix_pr_number": 10823,
+      "fix_message": "Fix: honor regen source replacement during cached iteration (#10823)",
+      "blamed_files": [
+        "celery/utils/functional.py"
+      ],
+      "blamed_lines": {
+        "celery/utils/functional.py": [
+          247,
+          257,
+          258
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/celery/utils/functional.py b/celery/utils/functional.py\nindex 9a59e34..293369f 100644\n--- a/celery/utils/functional.py\n+++ b/celery/utils/functional.py\n@@ -245,7 +245,7 @@ class _regen(UserList, list):\n         # shared look-ahead generator, so that other consumers (``len()``,\n         # indexing or a nested loop) exhausting the underlying iterator\n         # midway through don't cut this iteration short.\n-        it = iter(self.__it)\n+        it = None\n         index = 0\n         # Items already concretised are yielded without looking ahead, only\n         # once we pull from the underlying iterator ourselves do we look\n@@ -256,6 +256,11 @@ class _regen(UserList, list):\n             if index >= len(self.__consumed):\n                 if self.__done:\n                     return\n+                if it is None:\n+                    # map() may replace the source while we replay cached items.\n+                    it = iter(self.__it)\n+                    # __iter__() may itself consume and populate our cache.\n+                    continue\n                 try:\n                     self.__consumed.append(next(it))\n                 except StopIteration:\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "celery__celery__bug__pr10756__0d8514c6__gt1",
+        "file": "celery/utils/functional.py",
+        "files": [
+          "celery/utils/functional.py"
+        ],
+        "lines": [
+          247,
+          257,
+          258
+        ],
+        "description": "[回溯修复 a49e5092] Fix: honor regen source replacement during cached iteration (#10823)",
+        "keywords": [
+          "celery",
+          "utils",
+          "functional",
+          "index",
+          "source",
+          "cached",
+          "iteration",
+          "_regen",
+          "userlist",
+          "list",
+          "look",
+          "ahead"
+        ],
+        "fix_sha": "a49e5092aacc7de8cf6fd94a6525bf2cfce49d09",
+        "fix_diff_excerpt": "diff --git a/celery/utils/functional.py b/celery/utils/functional.py\nindex 9a59e34..293369f 100644\n--- a/celery/utils/functional.py\n+++ b/celery/utils/functional.py\n@@ -245,7 +245,7 @@ class _regen(UserList, list):\n         # shared look-ahead generator, so that other consumers (``len()``,\n         # indexing or a nested loop) exhausting the underlying iterator\n         # midway through don't cut this iteration short.\n-        it = iter(self.__it)\n+        it = None\n         index = 0\n         # Items already concretised are yielded without looking ahead, only\n         # once we pull from the underlying iterator ourselves do we look\n@@ -256,6 +256,11 @@ class _regen(UserList, list):\n             if index >= len(self.__consumed):\n                 if self.__done:\n                     return\n+                if it is None:\n+                    # map() may replace the source while we replay cached items.\n+                    it = iter(self.__it)\n+                    # __iter__() may itself consume and populate our cache.\n+                    continue\n                 try:\n                     self.__consumed.append(next(it))\n                 except StopIteration:\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "celery__celery__bug__pr10767__bc584a2a",
+    "repo": "celery/celery",
+    "repo_url": "https://github.com/celery/celery.git",
+    "base_sha": "5a1c65cc8236ee2e1421032158577bd4974ea77c",
+    "head_sha": "bc584a2a565c519331bd97ab7839c543ed1de1da",
+    "intro_date": "2026-10-03T12:12:53+01:00",
+    "is_clean_pr": false,
+    "pr_title": "Fail the chords after a chord whose header failed (#10767)",
+    "changed_py_files": [
+      "celery/backends/base.py"
+    ],
+    "diff_stats": {
+      "files": 5,
+      "py_files": 1,
+      "added": 216,
+      "deleted": 51,
+      "py_added": 66,
+      "py_deleted": 50
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 10767,
+    "pr_body": "* Fail the chords after a chord whose header failed\n\nA chain of chords is kept flat, so the chord's callback is its body and\nthe following chords sit in the body's chain option. chord_error_from_stack\nmarked only the body failed and never read that option, leaving the\nfollowing chords pending for anything that waited on their ids. Move the\nchain walk out of mark_as_failure into _fail_chain and call it after the\nbody is failed.\n\n* Cover the chord notification in the failure walk\n\n* Resolve exc=None, fail the chain with the body's exception, return each chord part once\n\nchord_error_from_stack resolves the current exception before walking the\nchain, and when the body's errback raises, the chain is failed with the\nsame exception as the body. _fail_chain skips on_chord_part_return for an\nelement that is already failed, so the per-part fallbacks of the backends\ncannot return a chord part more than once.\n\n* Restore the chain walk's comment on complex elements\n\n---------\n\nCo-authored-by: Asif Saif Uddin {\"Auvi\":\"অভি\"} <auvipy@gmail.com>",
+    "concern_hints": [
+      "security",
+      "interface_contract"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "30535856f08bf7d3a0b67404bf97c6fbfbb052da",
+      "fix_date": "2026-10-13T22:30:05+05:30",
+      "fix_pr_number": 10836,
+      "fix_message": "fix(backends): avoid get_state for plain chain failures (#10836)",
+      "blamed_files": [
+        "celery/backends/base.py"
+      ],
+      "blamed_lines": {
+        "celery/backends/base.py": [
+          301,
+          302
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/celery/backends/base.py b/celery/backends/base.py\nindex 61c066b..19837ca 100644\n--- a/celery/backends/base.py\n+++ b/celery/backends/base.py\n@@ -298,7 +298,11 @@ class Backend:\n             chain_elem_ctx.update(chain_elem_ctx.options)\n             chain_elem_ctx.id = chain_elem_ctx.options.get('task_id')\n             chain_elem_ctx.group = chain_elem_ctx.options.get('group_id')\n+            # Only check state for chord members to avoid requiring a result backend\n+            # for ordinary chains. The already_failed check is only used when\n+            # calling on_chord_part_return() for chord members below.\n             already_failed = (\n+                'chord' in chain_elem_ctx.options and\n                 chain_elem_ctx.id is not None and\n                 self.get_state(chain_elem_ctx.id) in states.PROPAGATE_STATES\n             )\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "celery__celery__bug__pr10767__bc584a2a__gt1",
+        "file": "celery/backends/base.py",
+        "files": [
+          "celery/backends/base.py"
+        ],
+        "lines": [
+          301,
+          302
+        ],
+        "description": "[回溯修复 30535856] fix(backends): avoid get_state for plain chain failures (#10836)",
+        "keywords": [
+          "chain_elem_ctx",
+          "backends",
+          "chord",
+          "celery",
+          "base",
+          "options",
+          "get_state",
+          "plain",
+          "chain",
+          "failures",
+          "test",
+          "backend"
+        ],
+        "fix_sha": "30535856f08bf7d3a0b67404bf97c6fbfbb052da",
+        "fix_diff_excerpt": "diff --git a/celery/backends/base.py b/celery/backends/base.py\nindex 61c066b..19837ca 100644\n--- a/celery/backends/base.py\n+++ b/celery/backends/base.py\n@@ -298,7 +298,11 @@ class Backend:\n             chain_elem_ctx.update(chain_elem_ctx.options)\n             chain_elem_ctx.id = chain_elem_ctx.options.get('task_id')\n             chain_elem_ctx.group = chain_elem_ctx.options.get('group_id')\n+            # Only check state for chord members to avoid requiring a result backend\n+            # for ordinary chains. The already_failed check is only used when\n+            # calling on_chord_part_return() for chord members below.\n             already_failed = (\n+                'chord' in chain_elem_ctx.options and\n                 chain_elem_ctx.id is not None and\n                 self.get_state(chain_elem_ctx.id) in states.PROPAGATE_STATES\n             )\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "celery__celery__clean__pr10500__2de9b55e",
+    "repo": "celery/celery",
+    "repo_url": "https://github.com/celery/celery.git",
+    "base_sha": "fe94573271579924db06e891c51f2fe7544b9be3",
+    "head_sha": "2de9b55eab6071098b45603f1876c6e8946dd086",
+    "intro_date": "2026-08-22T15:47:47+07:00",
+    "is_clean_pr": true,
+    "pr_title": "Enable heartbeat on the event dispatcher connection (#10500)",
+    "changed_py_files": [
+      "celery/worker/consumer/events.py",
+      "celery/worker/loops.py"
+    ],
+    "diff_stats": {
+      "files": 6,
+      "py_files": 2,
+      "added": 246,
+      "deleted": 2,
+      "py_added": 28,
+      "py_deleted": 2
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 10500,
+    "pr_body": "* Enable heartbeat on the event dispatcher connection\n\n* Fix failed tests\n\n* Add unit tests\n\n* Add smoke test\n\n---------\n\nCo-authored-by: Asif Saif Uddin {\"Auvi\":\"অভি\"} <auvipy@gmail.com>",
+    "concern_hints": [
+      "concurrency_resource",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "celery__celery__clean__pr10545__a277d3d6",
+    "repo": "celery/celery",
+    "repo_url": "https://github.com/celery/celery.git",
+    "base_sha": "17f4fc21b71c382e7675d53fd50e4bcecc3b61b1",
+    "head_sha": "a277d3d673fe7ab4b794b50ce3bc86d7ca7742d7",
+    "intro_date": "2026-09-04T00:30:25+07:00",
+    "is_clean_pr": true,
+    "pr_title": "Apply ChainMap._key consistently across its methods (#10545)",
+    "changed_py_files": [
+      "celery/utils/collections.py"
+    ],
+    "diff_stats": {
+      "files": 2,
+      "py_files": 1,
+      "added": 21,
+      "deleted": 3,
+      "py_added": 3,
+      "py_deleted": 3
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 10545,
+    "pr_body": "* Apply ChainMap._key consistently across its methods\n\n* Change key_t to use a lambda function\n\n---------\n\nCo-authored-by: Asif Saif Uddin {\"Auvi\":\"অভি\"} <auvipy@gmail.com>",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "celery__celery__clean__pr10625__208a8036",
+    "repo": "celery/celery",
+    "repo_url": "https://github.com/celery/celery.git",
+    "base_sha": "4debc051120e0ee89fd8761128ab33e421c140f0",
+    "head_sha": "208a803655672d63cf2a257d30f39c672a5b4bcf",
+    "intro_date": "2026-09-18T18:49:20+05:30",
+    "is_clean_pr": true,
+    "pr_title": "Return the exact fractional utcoffset() instead of rounding it (#10625)",
+    "changed_py_files": [
+      "celery/utils/time.py"
+    ],
+    "diff_stats": {
+      "files": 2,
+      "py_files": 1,
+      "added": 44,
+      "deleted": 3,
+      "py_added": 11,
+      "py_deleted": 3
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 10625,
+    "pr_body": "* Truncate utcoffset() toward zero instead of floor-dividing\n\ntime.timezone/time.altzone are seconds west of UTC. utcoffset()\nconverted them to whole hours with `// 3600`, which floor-divides:\nfor a fractional-hour, east-of-UTC zone (India/Sri Lanka/Iran at\nUTC+5:30, seconds = -19800), this rounds the magnitude up\n(-19800 // 3600 == -6) instead of truncating to the correct -5.\nWest-of-UTC fractional offsets are unaffected, since floor and\ntruncation agree for positive dividends -- this is a sign asymmetry,\nnot a general precision limitation.\n\nutcoffset() feeds events/dispatcher.py (attached to every worker\nevent) and events/receiver.py's adjust_timestamp() (cross-timezone\nevent timestamp correction), so a worker in one of these locales\nskews its reported offset by a full hour.\n\nDifferent bug from LocalTimezone.fromutc() (#10517/#10519), which\nlost the sign entirely via timedelta.seconds; this one only\nmis-rounds the magnitude for fractional hours via `//`.\nLocalTimezone.__repr__ a few lines above already truncates the\nequivalent seconds-to-hours conversion -- this matches that existing\npattern instead of floor-dividing.\n\nAdded regression tests pinning both the fractional-hour case and\nconfirming whole-hour zones are unaffected.\n\n* Return the exact fractional utcoffset() instead of rounding it\n\nReview on the previous commit (truncate instead of floor) showed\ntruncation is not actually a fix: for a :30 zone like India it is\n30 minutes off, same as floor, just in the other direction, and for\na :45 zone (Nepal +5:45, Chatham/Eucla +8:45) truncation is 45\nminutes off versus floor's 15 -- strictly worse, not better.\n\nThe rounding itself was never needed. utcoffset()'s only consumer,\nadjust_timestamp(), does plain float arithmetic, and the value's\nonly other use is passed through the event dict in\nevents/dispatcher.py and read back via itemgetter in\nevents/receiver.py -- nothing requires an int. Returning\ntime.timezone/altzone / 3600 directly (no floor, no truncation) is\nexact for every zone, fractional or whole-hour alike.\n\nadjust_timestamp()'s offset parameter is widened from int to float\nto match, since it now receives fractional values.\n\nTests updated: the India case now asserts the exact -5.5 instead of\npinning the previously-\"fixed\" but still-wrong -5, and a new test\ncovers a :45 zone (Nepal, -5.75), which is where floor and\ntruncation actually diverge in how wrong they are.\n\n---------\n\nCo-authored-by: Asif Saif Uddin {\"Auvi\":\"অভি\"} <auvipy@gmail.com>",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "celery__celery__clean__pr10647__b472362e",
+    "repo": "celery/celery",
+    "repo_url": "https://github.com/celery/celery.git",
+    "base_sha": "e2578382a77dcc2b04e175cf2d64465fba4c5752",
+    "head_sha": "b472362ef953f09565a839b00e8e9962743e33e9",
+    "intro_date": "2026-09-21T18:14:07+02:00",
+    "is_clean_pr": true,
+    "pr_title": "Keep the Azure Block Blob backend picklable (#10647)",
+    "changed_py_files": [
+      "celery/backends/azureblockblob.py"
+    ],
+    "diff_stats": {
+      "files": 2,
+      "py_files": 1,
+      "added": 39,
+      "deleted": 0,
+      "py_added": 9,
+      "py_deleted": 0
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 10647,
+    "pr_body": "* Keep the Azure Block Blob backend picklable\n\nAsyncResult pickles its backend, and unpickle_backend rebuilds it from\nthe kwargs returned by __reduce__. AzureBlockBlobBackend never overrode\n__reduce__, so it came back with url=None and _parse_url failed with\nTypeError: 'NoneType' object is not subscriptable. Any AsyncResult\ncarried through pickle, such as a task returning one with the pickle\nresult serializer, could not be read back.\n\nPass the connection string and the container name through __reduce__,\nthe same way the filesystem, redis and mongodb backends pass their URL.\n\n* Carry expires through AzureBlockBlobBackend.__reduce__\n\nAn explicitly passed expires was lost on a pickle round trip and fell\nback to result_expires from the app configuration. Pass it along with\nthe url, as the redis and mongodb backends already do.\n\n---------\n\nCo-authored-by: Asif Saif Uddin {\"Auvi\":\"অভি\"} <auvipy@gmail.com>",
+    "concern_hints": [
+      "concurrency_resource",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "encode__starlette__clean__pr3563__57de5fa9",
+    "repo": "encode/starlette",
+    "repo_url": "https://github.com/encode/starlette.git",
+    "base_sha": "03f12b7fcf0a3e21a8da648ca0900c79472e9efe",
+    "head_sha": "57de5fa9c2a98089a78d32d560e9b23e62560d5f",
+    "intro_date": "2026-09-20T08:46:57+02:00",
+    "is_clean_pr": true,
+    "pr_title": "Support HTTP response trailers in TestClient (#3563)",
+    "changed_py_files": [
+      "starlette/testclient.py"
+    ],
+    "diff_stats": {
+      "files": 3,
+      "py_files": 1,
+      "added": 146,
+      "deleted": 3,
+      "py_added": 18,
+      "py_deleted": 2
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 3563,
+    "pr_body": "",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "pydantic__pydantic__bug__pr12028__3a7fe26a",
+    "repo": "pydantic/pydantic",
+    "repo_url": "https://github.com/pydantic/pydantic.git",
+    "base_sha": "d156ba08c140ee1e2b931120cb150080843476fe",
+    "head_sha": "3a7fe26ad40a49c1e7130224c2fb00188180fe63",
+    "intro_date": "2025-07-18T10:22:28+02:00",
+    "is_clean_pr": false,
+    "pr_title": "Emit warning when field-specific metadata is used in invalid contexts (#12028)",
+    "changed_py_files": [
+      "pydantic/_internal/_fields.py",
+      "pydantic/_internal/_generate_schema.py",
+      "pydantic/functional_validators.py",
+      "pydantic/warnings.py"
+    ],
+    "diff_stats": {
+      "files": 7,
+      "py_files": 4,
+      "added": 186,
+      "deleted": 52,
+      "py_added": 118,
+      "py_deleted": 35
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 12028,
+    "pr_body": "",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "07324c638da4009e1a76222c9a1ebfc8afbd25cc",
+      "fix_date": "2025-10-07T10:12:04+02:00",
+      "fix_pr_number": 12335,
+      "fix_message": "Emit warning when using `default_factory` with a validated data parameter in invalid contexts (#12335)",
+      "blamed_files": [
+        "pydantic/_internal/_generate_schema.py"
+      ],
+      "blamed_lines": {
+        "pydantic/_internal/_generate_schema.py": [
+          2219,
+          2221,
+          2229
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/pydantic/_internal/_generate_schema.py b/pydantic/_internal/_generate_schema.py\nindex 03d65696..faae382e 100644\n--- a/pydantic/_internal/_generate_schema.py\n+++ b/pydantic/_internal/_generate_schema.py\n@@ -2244,9 +2244,8 @@ class GenerateSchema:\n                 # HACK: we don't want to emit the warning for `FieldInfo` subclasses, because FastAPI does weird manipulations\n                 # with its subclasses and their annotations:\n                 and type(metadata) is FieldInfo\n-                and (unsupported_attributes := self._get_unsupported_field_info_attributes(metadata))\n             ):\n-                for attr, value in unsupported_attributes:\n+                for attr, value in (unsupported_attributes := self._get_unsupported_field_info_attributes(metadata)):\n                     warnings.warn(\n                         f'The {attr!r} attribute with value {value!r} was provided to the `Field()` function, '\n                         f'which has no effect in the context it was used. {attr!r} is field-specific metadata, '\n@@ -2255,6 +2254,18 @@ class GenerateSchema:\n                         'used, or if the `Field()` function was attached to a single member of a union type.',\n                         category=UnsupportedFieldAttributeWarning,\n                     )\n+\n+                if (\n+                    metadata.default_factory_takes_validated_data\n+                    and self.model_type_stack.get() is None\n+                    and 'defaut_factory' not in unsupported_attributes\n+                ):\n+                    warnings.warn(\n+                        \"A 'default_factory' taking validated data as an argument was provided to the `Field()` function, \"\n+                        'but no validated data is available in the context it was used.',\n+                        category=UnsupportedFieldAttributeWarning,\n+                    )\n+\n             for field_metadata in metadata.metadata:\n                 schema = self._apply_single_annotation(schema, field_metadata)\n \n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "pydantic__pydantic__bug__pr12028__3a7fe26a__gt1",
+        "file": "pydantic/_internal/_generate_schema.py",
+        "files": [
+          "pydantic/_internal/_generate_schema.py"
+        ],
+        "lines": [
+          2219,
+          2221,
+          2229
+        ],
+        "description": "[回溯修复 07324c63] Emit warning when using `default_factory` with a validated data parameter in invalid contexts (#12335)",
+        "keywords": [
+          "metadata",
+          "pydantic",
+          "_internal",
+          "_generate_schema",
+          "unsupported_attributes",
+          "attr",
+          "value",
+          "field",
+          "validated",
+          "data",
+          "function",
+          "emit"
+        ],
+        "fix_sha": "07324c638da4009e1a76222c9a1ebfc8afbd25cc",
+        "fix_diff_excerpt": "diff --git a/pydantic/_internal/_generate_schema.py b/pydantic/_internal/_generate_schema.py\nindex 03d65696..faae382e 100644\n--- a/pydantic/_internal/_generate_schema.py\n+++ b/pydantic/_internal/_generate_schema.py\n@@ -2244,9 +2244,8 @@ class GenerateSchema:\n                 # HACK: we don't want to emit the warning for `FieldInfo` subclasses, because FastAPI does weird manipulations\n                 # with its subclasses and their annotations:\n                 and type(metadata) is FieldInfo\n-                and (unsupported_attributes := self._get_unsupported_field_info_attributes(metadata))\n             ):\n-                for attr, value in unsupported_attributes:\n+                for attr, value in (unsupported_attributes := self._get_unsupported_field_info_attributes(metadata)):\n                     warnings.warn(\n                         f'The {attr!r} attribute with value {value!r} was provided to the `Field()` function, '\n                         f'which has no effect in the context it was used. {attr!r} is field-specific metadata, '\n@@ -2255,6 +2254,18 @@ class GenerateSchema:\n                         'used, or if the `Field()` function was attached to a single member of a union type.',\n                         category=UnsupportedFieldAttributeWarning,\n                     )\n+\n+                if (\n+                    metadata.default_factory_takes_validated_data\n+                    and self.model_type_stack.get() is None\n+                    and 'defaut_factory' not in unsupported_attributes\n+                ):\n+                    warnings.warn(\n+                        \"A 'default_factory' taking validated data as an argument was provided to the `Field()` function, \"\n+                        'but no validated data is available in the context it was used.',\n+                        category=UnsupportedFieldAttributeWarning,\n+                    )\n+\n             for field_metadata in metadata.metadata:\n                 schema = self._apply_single_annotation(schema, field_metadata)\n \n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "pydantic__pydantic__bug__pr12051__a59dab90",
+    "repo": "pydantic/pydantic",
+    "repo_url": "https://github.com/pydantic/pydantic.git",
+    "base_sha": "3a7fe26ad40a49c1e7130224c2fb00188180fe63",
+    "head_sha": "a59dab907cdc63ae78d8634a2c11a453a826f41f",
+    "intro_date": "2025-07-21T15:14:28+02:00",
+    "is_clean_pr": false,
+    "pr_title": "Refactor logic to support Pydantic's `Field()` function in dataclasses (#12051)",
+    "changed_py_files": [
+      "pydantic/_internal/_dataclasses.py",
+      "pydantic/dataclasses.py"
+    ],
+    "diff_stats": {
+      "files": 4,
+      "py_files": 2,
+      "added": 185,
+      "deleted": 57,
+      "py_added": 138,
+      "py_deleted": 54
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 12051,
+    "pr_body": "Instead of writing directly to `__annotations__` (which isn't safe anymore since 3.14), we temporarily monkeypatch base stdlib dataclasses to expose a modified version of its fields. This isn't an ideal approach, but is the only one we can use (considering it also fixes inconsistencies introduced by the old logic).",
+    "concern_hints": [
+      "security",
+      "interface_contract"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "950a1c9eadd9b050a0a21febeb360ed469e0afbd",
+      "fix_date": "2026-01-27T09:12:10Z",
+      "fix_pr_number": 12741,
+      "fix_message": "Fix incorrect dataclass constructor signature when overriding class `kw_only` with `Field()` (#12741)",
+      "blamed_files": [
+        "pydantic/_internal/_dataclasses.py"
+      ],
+      "blamed_lines": {
+        "pydantic/_internal/_dataclasses.py": [
+          216,
+          217
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/pydantic/_internal/_dataclasses.py b/pydantic/_internal/_dataclasses.py\nindex 869286b2..f00c8b77 100644\n--- a/pydantic/_internal/_dataclasses.py\n+++ b/pydantic/_internal/_dataclasses.py\n@@ -213,8 +213,8 @@ def as_dataclass_field(pydantic_field: FieldInfo) -> dataclasses.Field[Any]:\n         field_args['doc'] = pydantic_field.description\n \n     # Needed as the stdlib dataclass module processes kw_only in a specific way during class construction:\n-    if sys.version_info >= (3, 10) and pydantic_field.kw_only:\n-        field_args['kw_only'] = True\n+    if sys.version_info >= (3, 10) and pydantic_field.kw_only is not None:\n+        field_args['kw_only'] = pydantic_field.kw_only\n \n     # Needed as the stdlib dataclass modules generates `__repr__()` during class construction:\n     if pydantic_field.repr is not True:\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "pydantic__pydantic__bug__pr12051__a59dab90__gt1",
+        "file": "pydantic/_internal/_dataclasses.py",
+        "files": [
+          "pydantic/_internal/_dataclasses.py"
+        ],
+        "lines": [
+          216,
+          217
+        ],
+        "description": "[回溯修复 950a1c9e] Fix incorrect dataclass constructor signature when overriding class `kw_only` with `Field()` (#12741)",
+        "keywords": [
+          "kw_only",
+          "pydantic_field",
+          "pydantic",
+          "_internal",
+          "_dataclasses",
+          "dataclass",
+          "field_args",
+          "field",
+          "needed",
+          "stdlib",
+          "during",
+          "construction"
+        ],
+        "fix_sha": "950a1c9eadd9b050a0a21febeb360ed469e0afbd",
+        "fix_diff_excerpt": "diff --git a/pydantic/_internal/_dataclasses.py b/pydantic/_internal/_dataclasses.py\nindex 869286b2..f00c8b77 100644\n--- a/pydantic/_internal/_dataclasses.py\n+++ b/pydantic/_internal/_dataclasses.py\n@@ -213,8 +213,8 @@ def as_dataclass_field(pydantic_field: FieldInfo) -> dataclasses.Field[Any]:\n         field_args['doc'] = pydantic_field.description\n \n     # Needed as the stdlib dataclass module processes kw_only in a specific way during class construction:\n-    if sys.version_info >= (3, 10) and pydantic_field.kw_only:\n-        field_args['kw_only'] = True\n+    if sys.version_info >= (3, 10) and pydantic_field.kw_only is not None:\n+        field_args['kw_only'] = pydantic_field.kw_only\n \n     # Needed as the stdlib dataclass modules generates `__repr__()` during class construction:\n     if pydantic_field.repr is not True:\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "pydantic__pydantic__bug__pr12660__0bd683bf",
+    "repo": "pydantic/pydantic",
+    "repo_url": "https://github.com/pydantic/pydantic.git",
+    "base_sha": "bd18052f8c19472839dcfaf12e8d6cc29e2c6b6b",
+    "head_sha": "0bd683bfe3d77dc8e8cc4ef6b4678b21601ef413",
+    "intro_date": "2026-01-08T12:09:02+01:00",
+    "is_clean_pr": false,
+    "pr_title": "Do not eagerly evaluate annotations in signature logic (#12660)",
+    "changed_py_files": [
+      "pydantic/_internal/_decorators.py",
+      "pydantic/_internal/_fields.py",
+      "pydantic/_internal/_generate_schema.py",
+      "pydantic/_internal/_signature.py",
+      "pydantic/_internal/_typing_extra.py",
+      "pydantic/_internal/_validate_call.py",
+      "pydantic/json_schema.py",
+      "pydantic/validate_call_decorator.py"
+    ],
+    "diff_stats": {
+      "files": 11,
+      "py_files": 8,
+      "added": 87,
+      "deleted": 44,
+      "py_added": 46,
+      "py_deleted": 43
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 12660,
+    "pr_body": "",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "05bc5da8b40540eee8491ec5e81622b36f7db12f",
+      "fix_date": "2026-07-27T22:43:50+02:00",
+      "fix_pr_number": 13521,
+      "fix_message": "Fix access of annotations in `safe_get_annotations()` in Python <= 3.13 (#13521)",
+      "blamed_files": [
+        "pydantic/_internal/_typing_extra.py"
+      ],
+      "blamed_lines": {
+        "pydantic/_internal/_typing_extra.py": [
+          310
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/pydantic/_internal/_typing_extra.py b/pydantic/_internal/_typing_extra.py\nindex ab6a1397..d68c792a 100644\n--- a/pydantic/_internal/_typing_extra.py\n+++ b/pydantic/_internal/_typing_extra.py\n@@ -294,7 +294,10 @@ def safe_get_annotations(obj: Any) -> dict[str, Any]:\n     if sys.version_info >= (3, 14):\n         return annotationlib.get_annotations(obj, format=annotationlib.Format.FORWARDREF)\n     else:\n-        return getattr(obj, '__annotations__', {})\n+        if isinstance(obj, type):\n+            return obj.__dict__.get('__annotations__', {})\n+        else:\n+            return getattr(obj, '__annotations__', {})\n \n \n def get_model_type_hints(\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "pydantic__pydantic__bug__pr12660__0bd683bf__gt1",
+        "file": "pydantic/_internal/_typing_extra.py",
+        "files": [
+          "pydantic/_internal/_typing_extra.py"
+        ],
+        "lines": [
+          310
+        ],
+        "description": "[回溯修复 05bc5da8] Fix access of annotations in `safe_get_annotations()` in Python <= 3.13 (#13521)",
+        "keywords": [
+          "obj",
+          "pydantic",
+          "_internal",
+          "_typing_extra",
+          "__annotations__",
+          "safe_get_annotations",
+          "any",
+          "annotationlib",
+          "format",
+          "else",
+          "getattr",
+          "access"
+        ],
+        "fix_sha": "05bc5da8b40540eee8491ec5e81622b36f7db12f",
+        "fix_diff_excerpt": "diff --git a/pydantic/_internal/_typing_extra.py b/pydantic/_internal/_typing_extra.py\nindex ab6a1397..d68c792a 100644\n--- a/pydantic/_internal/_typing_extra.py\n+++ b/pydantic/_internal/_typing_extra.py\n@@ -294,7 +294,10 @@ def safe_get_annotations(obj: Any) -> dict[str, Any]:\n     if sys.version_info >= (3, 14):\n         return annotationlib.get_annotations(obj, format=annotationlib.Format.FORWARDREF)\n     else:\n-        return getattr(obj, '__annotations__', {})\n+        if isinstance(obj, type):\n+            return obj.__dict__.get('__annotations__', {})\n+        else:\n+            return getattr(obj, '__annotations__', {})\n \n \n def get_model_type_hints(\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "pydantic__pydantic__clean__pr12996__07c180b2",
+    "repo": "pydantic/pydantic",
+    "repo_url": "https://github.com/pydantic/pydantic.git",
+    "base_sha": "bf52378af28ec4b6ebc71b2ff95bf73b64fc4afd",
+    "head_sha": "07c180b2c4cdb102dd190d6f9c842cac96779d56",
+    "intro_date": "2026-04-01T16:06:57+02:00",
+    "is_clean_pr": true,
+    "pr_title": "Improve documentation about `JsonSchemaExtra` (#12996)",
+    "changed_py_files": [
+      "pydantic/json_schema.py"
+    ],
+    "diff_stats": {
+      "files": 2,
+      "py_files": 1,
+      "added": 61,
+      "deleted": 19,
+      "py_added": 53,
+      "py_deleted": 11
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 12996,
+    "pr_body": "",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "pydantic__pydantic__clean__pr13339__92208bf8",
+    "repo": "pydantic/pydantic",
+    "repo_url": "https://github.com/pydantic/pydantic.git",
+    "base_sha": "294f757c67c93704d1ed5ab53f1841b88cae8f79",
+    "head_sha": "92208bf84df18f606df8c69f7043b4cc0673e34c",
+    "intro_date": "2026-06-29T11:49:40+02:00",
+    "is_clean_pr": true,
+    "pr_title": "Support `Fraction` type in `pydantic-core` (#13339)",
+    "changed_py_files": [
+      "pydantic-core/python/pydantic_core/core_schema.py",
+      "pydantic/_internal/_generate_schema.py",
+      "pydantic/_internal/_known_annotated_metadata.py",
+      "pydantic/_internal/_validators.py",
+      "pydantic/json_schema.py"
+    ],
+    "diff_stats": {
+      "files": 23,
+      "py_files": 5,
+      "added": 525,
+      "deleted": 136,
+      "py_added": 97,
+      "py_deleted": 29
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 13339,
+    "pr_body": "Co-authored-by: Tobias Pitters <tobias.pitters@gmail.com>",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "pydantic__pydantic__clean__pr13390__c9688f49",
+    "repo": "pydantic/pydantic",
+    "repo_url": "https://github.com/pydantic/pydantic.git",
+    "base_sha": "d21c861cc4f25134ef89d4a2305837d630f3a7fb",
+    "head_sha": "c9688f493b052aece7a0c2947e2af5a068c4304a",
+    "intro_date": "2026-07-04T10:51:58+02:00",
+    "is_clean_pr": true,
+    "pr_title": "Cache `ModelPrivateAttr.default_factory_takes_validated_data` property (#13390)",
+    "changed_py_files": [
+      "pydantic/_internal/_fields.py",
+      "pydantic/fields.py"
+    ],
+    "diff_stats": {
+      "files": 4,
+      "py_files": 2,
+      "added": 67,
+      "deleted": 16,
+      "py_added": 22,
+      "py_deleted": 5
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 13390,
+    "pr_body": "",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "scrapy__scrapy__bug__pr6802__edba1ad5",
+    "repo": "scrapy/scrapy",
+    "repo_url": "https://github.com/scrapy/scrapy.git",
+    "base_sha": "15655ca8345489dcf5585cc9789cf5e6764ac26b",
+    "head_sha": "edba1ad5726f87a76bd36555e99e058f040f4af1",
+    "intro_date": "2025-08-18T21:40:46+05:00",
+    "is_clean_pr": false,
+    "pr_title": "Refactor RobotsTxtMiddleware to use async def process_request(). (#6802)",
+    "changed_py_files": [
+      "scrapy/downloadermiddlewares/robotstxt.py"
+    ],
+    "diff_stats": {
+      "files": 3,
+      "py_files": 1,
+      "added": 72,
+      "deleted": 55,
+      "py_added": 24,
+      "py_deleted": 40
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 6802,
+    "pr_body": "",
+    "concern_hints": [
+      "concurrency_resource",
+      "interface_contract"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "4091b936b6a1b6aeb4b7297b47015b1d1907b5ea",
+      "fix_date": "2026-10-22T00:01:14+05:00",
+      "fix_pr_number": 8386,
+      "fix_message": "Fix a regression on multiple waiters for robot_parser(). (#8386)",
+      "blamed_files": [
+        "scrapy/downloadermiddlewares/robotstxt.py"
+      ],
+      "blamed_lines": {
+        "scrapy/downloadermiddlewares/robotstxt.py": [
+          109
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/scrapy/downloadermiddlewares/robotstxt.py b/scrapy/downloadermiddlewares/robotstxt.py\nindex a0525af7..2ec98df3 100644\n--- a/scrapy/downloadermiddlewares/robotstxt.py\n+++ b/scrapy/downloadermiddlewares/robotstxt.py\n@@ -205,7 +205,16 @@ class RobotsTxtMiddleware:\n \n         parser = self._parsers[netloc]\n         if isinstance(parser, Deferred):\n-            return await maybe_deferred_to_future(parser)\n+            # Every caller needs to get its own Deferred, so that awaiting or\n+            # cancelling one doesn't affect others.\n+            waiter: Deferred[RobotParser | None] = Deferred()\n+\n+            def cb(result: RobotParser | None) -> RobotParser | None:\n+                waiter.callback(result)\n+                return result\n+\n+            parser.addCallback(cb)\n+            return await maybe_deferred_to_future(waiter)\n         return parser\n \n     async def _parse_robots(\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "scrapy__scrapy__bug__pr6802__edba1ad5__gt1",
+        "file": "scrapy/downloadermiddlewares/robotstxt.py",
+        "files": [
+          "scrapy/downloadermiddlewares/robotstxt.py"
+        ],
+        "lines": [
+          109
+        ],
+        "description": "[回溯修复 4091b936] Fix a regression on multiple waiters for robot_parser(). (#8386)",
+        "keywords": [
+          "parser",
+          "scrapy",
+          "downloadermiddlewares",
+          "robotstxt",
+          "deferred",
+          "waiter",
+          "robotparser",
+          "result",
+          "await",
+          "maybe_deferred_to_future",
+          "regression",
+          "multiple"
+        ],
+        "fix_sha": "4091b936b6a1b6aeb4b7297b47015b1d1907b5ea",
+        "fix_diff_excerpt": "diff --git a/scrapy/downloadermiddlewares/robotstxt.py b/scrapy/downloadermiddlewares/robotstxt.py\nindex a0525af7..2ec98df3 100644\n--- a/scrapy/downloadermiddlewares/robotstxt.py\n+++ b/scrapy/downloadermiddlewares/robotstxt.py\n@@ -205,7 +205,16 @@ class RobotsTxtMiddleware:\n \n         parser = self._parsers[netloc]\n         if isinstance(parser, Deferred):\n-            return await maybe_deferred_to_future(parser)\n+            # Every caller needs to get its own Deferred, so that awaiting or\n+            # cancelling one doesn't affect others.\n+            waiter: Deferred[RobotParser | None] = Deferred()\n+\n+            def cb(result: RobotParser | None) -> RobotParser | None:\n+                waiter.callback(result)\n+                return result\n+\n+            parser.addCallback(cb)\n+            return await maybe_deferred_to_future(waiter)\n         return parser\n \n     async def _parse_robots(\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "scrapy__scrapy__bug__pr7347__f7db039d",
+    "repo": "scrapy/scrapy",
+    "repo_url": "https://github.com/scrapy/scrapy.git",
+    "base_sha": "7fc84d372aee8def89f427a5190bb837ff3bfa55",
+    "head_sha": "f7db039d1ca2bcfee003453ddbb2210578ed9b62",
+    "intro_date": "2026-05-12T18:22:31+05:00",
+    "is_clean_pr": false,
+    "pr_title": "Update the TLS code to Twisted 26.4.0 (#7347)",
+    "changed_py_files": [
+      "scrapy/core/downloader/contextfactory.py",
+      "scrapy/core/downloader/handlers/http11.py",
+      "scrapy/core/downloader/tls.py",
+      "scrapy/shell.py",
+      "scrapy/utils/_deps_compat.py"
+    ],
+    "diff_stats": {
+      "files": 10,
+      "py_files": 5,
+      "added": 232,
+      "deleted": 49,
+      "py_added": 155,
+      "py_deleted": 15
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 7347,
+    "pr_body": "* Unpin Twisted, add a twisted-trunk tox env (without http2 for now).\n\n* Hide the _setAcceptableProtocols import.\n\n* Silence ScrapyClientContextFactory HTTP/1.0 warnings.\n\n* Update ScrapyClientTLSOptions for unreleased Twisted.\n\n* Add twisted-trunk to CI.\n\n* Update for new changes in Twisted trunk.\n\n* Xfail a test failing with newer Twisted.\n\n* Test Twisted trunk with extra-deps, update the ALPN code.\n\n* Cleanup.\n\n* Fix typing.\n\n* Update relevant type hints for Twisted trunk.\n\n* Update test_no_context_sharing().\n\n* Silence a weird mypy error.\n\n* Update Twisted versions, unpin pyOpenSSL.\n\n* Update a comment.\n\n* Silence pylint.\n\n* Make a factory fixture.\n\n* Improve the _setAcceptableProtocols comment.\n\n* Set OP_LEGACY_SERVER_CONNECT on new Twisted too.\n\n* Add Twisted[http2] to extra-deps-pinned.",
+    "concern_hints": [
+      "security",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "85c616c5c71d4de01746f9c190274fe3d2ac9ed0",
+      "fix_date": "2026-05-14T22:56:05+05:00",
+      "fix_pr_number": 7520,
+      "fix_message": "Fix certificate issuer verification on new Twisted. (#7520)",
+      "blamed_files": [
+        "scrapy/core/downloader/contextfactory.py",
+        "scrapy/core/downloader/tls.py"
+      ],
+      "blamed_lines": {
+        "scrapy/core/downloader/contextfactory.py": [
+          134
+        ],
+        "scrapy/core/downloader/tls.py": [
+          110,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120,
+          121,
+          122,
+          123
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/scrapy/core/downloader/contextfactory.py b/scrapy/core/downloader/contextfactory.py\nindex 7f7d34c2..d2626fd9 100644\n--- a/scrapy/core/downloader/contextfactory.py\n+++ b/scrapy/core/downloader/contextfactory.py\n@@ -131,7 +131,6 @@ class _ScrapyClientContextFactory(BrowserLikePolicyForHTTPS):\n                 return _ScrapyClientTLSOptions26(\n                     self._get_cert_options()._makeTLSConnection,\n                     hostname.decode(\"ascii\"),\n-                    verbose_logging=self.tls_verbose_logging,\n                 )\n             return _ScrapyClientTLSOptions(\n                 hostname.decode(\"ascii\"),  # type: ignore[arg-type]\ndiff --git a/scrapy/core/downloader/tls.py b/scrapy/core/downloader/tls.py\nindex 779c05da..cb06f81d 100644\n--- a/scrapy/core/downloader/tls.py\n+++ b/scrapy/core/downloader/tls.py\n@@ -107,34 +107,23 @@ class _ScrapyClientTLSOptions26(ClientTLSOptions):\n     logging warnings.\n \n     Instances of this class are returned from\n-    :class:`.ScrapyClientContextFactory`.\n+    :class:`._ScrapyClientContextFactory`.\n \n     This class is used on Twisted 26.4.0 and newer.\n     \"\"\"\n \n-    def __init__(\n-        self,\n-        createConnection: Callable[[TLSMemoryBIOProtocol], SSL.Connection],\n-        hostname: str,\n-        verbose_logging: bool = False,\n-    ):\n-        super().__init__(createConnection, hostname)\n-        self.verbose_logging: bool = verbose_logging\n-\n     def clientConnectionForTLS(\n         self, tlsProtocol: TLSMemoryBIOProtocol\n     ) -> SSL.Connection:\n         \"\"\"This method is needed to override the verify callback.\"\"\"\n         conn = super().clientConnectionForTLS(tlsProtocol)\n-        callback = self._verifyCB(\n-            self._hostnameIsDnsName, self._hostnameASCII, self.verbose_logging\n-        )\n+        callback = self._verifyCB(self._hostnameIsDnsName, self._hostnameASCII)\n         conn.set_verify(SSL.VERIFY_PEER | SSL.VERIFY_FAIL_IF_NO_PEER_CERT, callback)\n         return conn\n \n     @staticmethod\n     def _verifyCB(\n-        hostIsDNS: bool, hostnameASCII: str, verbose_logging: bool\n+        hostIsDNS: bool, hostnameASCII: str\n     ) -> Callable[[SSL.Connection, X509, int, int, int], bool]:\n         svcid: ServiceID = (\n             DNS_ID(hostnameASCII) if hostIsDNS else IPAddress_ID(hostnameASCII)\n@@ -145,7 +134,7 @@ class _ScrapyClientTLSOptions26(ClientTLSOptions):\n         ) "
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "scrapy__scrapy__bug__pr7347__f7db039d__gt1",
+        "file": "scrapy/core/downloader/contextfactory.py",
+        "files": [
+          "scrapy/core/downloader/contextfactory.py",
+          "scrapy/core/downloader/tls.py"
+        ],
+        "lines": [
+          134
+        ],
+        "description": "[回溯修复 85c616c5] Fix certificate issuer verification on new Twisted. (#7520)（影响文件: scrapy/core/downloader/contextfactory.py, scrapy/core/downloader/tls.py）",
+        "keywords": [
+          "scrapy",
+          "core",
+          "downloader",
+          "verbose_logging",
+          "bool",
+          "ssl",
+          "contextfactory",
+          "hostname",
+          "tls",
+          "callback",
+          "hostnameascii",
+          "_scrapyclienttlsoptions26"
+        ],
+        "fix_sha": "85c616c5c71d4de01746f9c190274fe3d2ac9ed0",
+        "fix_diff_excerpt": "diff --git a/scrapy/core/downloader/contextfactory.py b/scrapy/core/downloader/contextfactory.py\nindex 7f7d34c2..d2626fd9 100644\n--- a/scrapy/core/downloader/contextfactory.py\n+++ b/scrapy/core/downloader/contextfactory.py\n@@ -131,7 +131,6 @@ class _ScrapyClientContextFactory(BrowserLikePolicyForHTTPS):\n                 return _ScrapyClientTLSOptions26(\n                     self._get_cert_options()._makeTLSConnection,\n                     hostname.decode(\"ascii\"),\n-                    verbose_logging=self.tls_verbose_logging,\n                 )\n             return _ScrapyClientTLSOptions(\n                 hostname.decode(\"ascii\"),  # type: ignore[arg-type]\ndiff --git a/scrapy/core/downloader/tls.py b/scrapy/core/downloader/tls.py\nindex 779c05da..cb06f81d 100644\n--- a/scrapy/core/downloader/tls.py\n+++ b/scrapy/core/downloader/tls.py\n@@ -107,34 +107,23 @@ class _ScrapyClientTLSOptions26(ClientTLSOptions):\n     logging warnings.\n \n     Instances of this class are returned from\n-    :class:`.ScrapyClientContextFactory`.\n+    :class:`._ScrapyClientContextFactory`.\n \n     This class is used on Twisted 26.4.0 and newer.\n     \"\"\"\n \n-    def __init__(\n-        self,\n-        createConnection: Callable[[TLSMemoryBIOProtocol], SSL.Connection],\n-        hostname: str,\n-        verbose_logging: bool = False,\n-    ):\n-        super().__init__(createConnection, hostname)\n-        self.verbose_logging: bool = verbose_logging\n-\n     def clientConnectionForTLS(\n         self, tlsProtocol: TLSMemoryBIOProtocol\n     ) -> SSL.Connection:\n         \"\"\"This method is needed to override the verify callback.\"\"\"\n         conn = super().clientConnectionForTLS(tlsProtocol)\n-        callback = self._verifyCB(\n-            self._hostnameIsDnsName, self._hostnameASCII, self.verbose_logging\n-        )\n+        callback = self._verifyCB(self._hostnameIsDnsName, self._hostnameASCII)\n         conn.set_verify(SSL.VERIFY_PEER | SSL.VERIFY_FAIL_IF_NO_PEER_CERT, callback)\n         return conn\n \n     @staticmethod\n     def _verifyCB(\n-        hostIsDNS: bool, hostnameASCII: str, verbose_logging: bool\n+        hostIsDNS: bool, hostnameASCII: str\n     ) -> Callable[[SSL.Connection, X509, int, int, int], bool]:\n         svcid: ServiceID = (\n             DNS_ID(hostnameASCII) if hostIsDNS else IPAddress_ID(hostnameASCII)\n@@ -145,7 +134,7 @@ class _ScrapyClientTLSOptions26(ClientTLSOptions):\n         ) "
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "scrapy__scrapy__bug__pr8181__5ecc3f50",
+    "repo": "scrapy/scrapy",
+    "repo_url": "https://github.com/scrapy/scrapy.git",
+    "base_sha": "fe30c1882a12651c19c5a94d71e9f14e442456c7",
+    "head_sha": "5ecc3f5023cdd5dbeb47787b5ca4064ca37f521a",
+    "intro_date": "2026-09-20T23:37:47+05:00",
+    "is_clean_pr": false,
+    "pr_title": "Make ExecutionEngine a state machine. (#8181)",
+    "changed_py_files": [
+      "scrapy/core/engine.py"
+    ],
+    "diff_stats": {
+      "files": 4,
+      "py_files": 1,
+      "added": 290,
+      "deleted": 50,
+      "py_added": 132,
+      "py_deleted": 44
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 8181,
+    "pr_body": "",
+    "concern_hints": [
+      "concurrency_resource",
+      "interface_contract"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "bb1b5c6785e165235c0a33afd123e53a472a7864",
+      "fix_date": "2026-09-30T20:10:41+05:00",
+      "fix_pr_number": 8217,
+      "fix_message": "Make closing the spider stop the engine, other state transition fixes (#8217)",
+      "blamed_files": [
+        "scrapy/core/engine.py"
+      ],
+      "blamed_lines": {
+        "scrapy/core/engine.py": [
+          68,
+          69,
+          71,
+          73,
+          75,
+          77
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/scrapy/core/engine.py b/scrapy/core/engine.py\nindex b86fe233..f9e9efd9 100644\n--- a/scrapy/core/engine.py\n+++ b/scrapy/core/engine.py\n@@ -64,40 +64,61 @@ if TYPE_CHECKING:\n logger = logging.getLogger(__name__)\n \n \n-class _EngineState(Enum):\n-    \"\"\"The lifecycle state of ExecutionEngine.\n+class EngineState(Enum):\n+    \"\"\"The lifecycle state of :class:`ExecutionEngine`.\n \n-    The engine goes through these states in order, possibly skipping some.\"\"\"\n+    .. versionadded:: VERSION\n+\n+    The engine goes through these states in order, possibly skipping some.\n+    \"\"\"\n \n-    # The engine has been created but no spider has been opened yet.\n     CREATED = \"created\"\n-    # open_spider_async() is running.\n+    \"\"\"The engine has been created but no spider has been opened yet.\"\"\"\n+\n     SPIDER_OPENING = \"spider_opening\"\n-    # The spider is open but start_async() has not been called yet.\n+    \"\"\"The spider is being opened. The :signal:`spider_opened` signal may be in\n+    flight.\"\"\"\n+\n     SPIDER_OPEN = \"spider_open\"\n-    # start_async() is running, engine_started may be in flight.\n+    \"\"\"The spider is open but the engine has not been started yet. Requests can\n+    be made via :meth:`~scrapy.core.engine.ExecutionEngine.download_async`.\"\"\"\n+\n     STARTING = \"starting\"\n-    # The engine is running.\n+    \"\"\"The engine is being started. The :signal:`engine_started` signal may be\n+    in flight.\"\"\"\n+\n     RUNNING = \"running\"\n-    # stop_async() is running, engine_stopped has not been sent yet.\n+    \"\"\"The engine is running. Start requests and requests from callbacks are\n+    processed.\"\"\"\n+\n+    SPIDER_CLOSING = \"spider_closing\"\n+    \"\"\"The spider is being closed. The :signal:`spider_closed` signal may be in\n+    flight. The engine is no longer considered running. Scheduled requests are\n+    no longer sent.\"\"\"\n+\n     STOPPING = \"stopping\"\n-    # The engine has been stopped and cannot be reused.\n+    \"\"\"The spider has been closed. The :signal:`engine_started` or\n+    :signal:`engine_stopped` signal may be in flight.\"\"\"\n+\n     STOPPED = \"stopped\"\n+    \"\"\"The engine has been stopped and cannot be reused.\"\"\"\n \n \n-_STATE_TRANSITIONS: dict[_EngineState, frozenset[_EngineState]] = {\n-    # Shortcut to STOPPED: close_async() without a spider\n-    _EngineState.CREATED: frozenset(\n-        {_EngineState.SPIDER_OPENING, _EngineState.STOPPED}\n+_STATE_TRANSITIONS: dict[En"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "scrapy__scrapy__bug__pr8181__5ecc3f50__gt1",
+        "file": "scrapy/core/engine.py",
+        "files": [
+          "scrapy/core/engine.py"
+        ],
+        "lines": [
+          68,
+          69,
+          71,
+          73,
+          75,
+          77
+        ],
+        "description": "[回溯修复 bb1b5c67] Make closing the spider stop the engine, other state transition fixes (#8217)",
+        "keywords": [
+          "engine",
+          "spider",
+          "been",
+          "signal",
+          "running",
+          "_enginestate",
+          "stopped",
+          "state",
+          "scrapy",
+          "core",
+          "created",
+          "yet"
+        ],
+        "fix_sha": "bb1b5c6785e165235c0a33afd123e53a472a7864",
+        "fix_diff_excerpt": "diff --git a/scrapy/core/engine.py b/scrapy/core/engine.py\nindex b86fe233..f9e9efd9 100644\n--- a/scrapy/core/engine.py\n+++ b/scrapy/core/engine.py\n@@ -64,40 +64,61 @@ if TYPE_CHECKING:\n logger = logging.getLogger(__name__)\n \n \n-class _EngineState(Enum):\n-    \"\"\"The lifecycle state of ExecutionEngine.\n+class EngineState(Enum):\n+    \"\"\"The lifecycle state of :class:`ExecutionEngine`.\n \n-    The engine goes through these states in order, possibly skipping some.\"\"\"\n+    .. versionadded:: VERSION\n+\n+    The engine goes through these states in order, possibly skipping some.\n+    \"\"\"\n \n-    # The engine has been created but no spider has been opened yet.\n     CREATED = \"created\"\n-    # open_spider_async() is running.\n+    \"\"\"The engine has been created but no spider has been opened yet.\"\"\"\n+\n     SPIDER_OPENING = \"spider_opening\"\n-    # The spider is open but start_async() has not been called yet.\n+    \"\"\"The spider is being opened. The :signal:`spider_opened` signal may be in\n+    flight.\"\"\"\n+\n     SPIDER_OPEN = \"spider_open\"\n-    # start_async() is running, engine_started may be in flight.\n+    \"\"\"The spider is open but the engine has not been started yet. Requests can\n+    be made via :meth:`~scrapy.core.engine.ExecutionEngine.download_async`.\"\"\"\n+\n     STARTING = \"starting\"\n-    # The engine is running.\n+    \"\"\"The engine is being started. The :signal:`engine_started` signal may be\n+    in flight.\"\"\"\n+\n     RUNNING = \"running\"\n-    # stop_async() is running, engine_stopped has not been sent yet.\n+    \"\"\"The engine is running. Start requests and requests from callbacks are\n+    processed.\"\"\"\n+\n+    SPIDER_CLOSING = \"spider_closing\"\n+    \"\"\"The spider is being closed. The :signal:`spider_closed` signal may be in\n+    flight. The engine is no longer considered running. Scheduled requests are\n+    no longer sent.\"\"\"\n+\n     STOPPING = \"stopping\"\n-    # The engine has been stopped and cannot be reused.\n+    \"\"\"The spider has been closed. The :signal:`engine_started` or\n+    :signal:`engine_stopped` signal may be in flight.\"\"\"\n+\n     STOPPED = \"stopped\"\n+    \"\"\"The engine has been stopped and cannot be reused.\"\"\"\n \n \n-_STATE_TRANSITIONS: dict[_EngineState, frozenset[_EngineState]] = {\n-    # Shortcut to STOPPED: close_async() without a spider\n-    _EngineState.CREATED: frozenset(\n-        {_EngineState.SPIDER_OPENING, _EngineState.STOPPED}\n+_STATE_TRANSITIONS: dict[En"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "scrapy__scrapy__clean__pr7763__8489b3da",
+    "repo": "scrapy/scrapy",
+    "repo_url": "https://github.com/scrapy/scrapy.git",
+    "base_sha": "628a3afbbda919ef1fbe7a11772842564135123a",
+    "head_sha": "8489b3dad82d2323883575b17253e197cbdc80d3",
+    "intro_date": "2026-07-23T16:07:21+05:30",
+    "is_clean_pr": true,
+    "pr_title": "Support iterable values in BaseSettings.update() (#7763)",
+    "changed_py_files": [
+      "scrapy/settings/__init__.py"
+    ],
+    "diff_stats": {
+      "files": 2,
+      "py_files": 1,
+      "added": 15,
+      "deleted": 10,
+      "py_added": 11,
+      "py_deleted": 4
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 7763,
+    "pr_body": "",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "scrapy__scrapy__clean__pr7877__40c5ad93",
+    "repo": "scrapy/scrapy",
+    "repo_url": "https://github.com/scrapy/scrapy.git",
+    "base_sha": "b27ccc89a553eb197b2ca8a6a54bbcb65cc80493",
+    "head_sha": "40c5ad9389ca859c4ed5d24af26202c0ca7bf951",
+    "intro_date": "2026-09-02T10:47:46+02:00",
+    "is_clean_pr": true,
+    "pr_title": "Support SQLite-backed queues (#7877)",
+    "changed_py_files": [
+      "scrapy/squeues.py"
+    ],
+    "diff_stats": {
+      "files": 6,
+      "py_files": 1,
+      "added": 211,
+      "deleted": 15,
+      "py_added": 28,
+      "py_deleted": 0
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 7877,
+    "pr_body": "* Support SQLite-backed queues\n\n* Fix tests for Windows\n\n* Make tests more resilient on Windows\n\n* Update filtered warnings\n\n* Ignore ResourceWarning from known leaks re-emitted by pytest.warns()",
+    "concern_hints": [
+      "concurrency_resource",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "scrapy__scrapy__clean__pr8205__cd4f2136",
+    "repo": "scrapy/scrapy",
+    "repo_url": "https://github.com/scrapy/scrapy.git",
+    "base_sha": "4439b82d3e784bc766e119cf18c7f49a9207540c",
+    "head_sha": "cd4f213660831caac9314ff65d646704bc900138",
+    "intro_date": "2026-09-22T12:33:25+02:00",
+    "is_clean_pr": true,
+    "pr_title": "Skip only the misconfigured feed on a bad URI placeholder (#8205)",
+    "changed_py_files": [
+      "scrapy/extensions/feedexport.py"
+    ],
+    "diff_stats": {
+      "files": 3,
+      "py_files": 1,
+      "added": 39,
+      "deleted": 3,
+      "py_added": 11,
+      "py_deleted": 1
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 8205,
+    "pr_body": "* Skip only the misconfigured feed on a bad URI placeholder\n\n* Update uri_params tests for the bad-placeholder skip behavior",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "sqlalchemy__sqlalchemy__bug__commit__37c48466",
+    "repo": "sqlalchemy/sqlalchemy",
+    "repo_url": "https://github.com/sqlalchemy/sqlalchemy.git",
+    "base_sha": "16d00eca61cfc690b2709642f4a2656fb6424875",
+    "head_sha": "37c484667d03aea7ba9216a64f48dcf6ff7877b2",
+    "intro_date": "2026-08-20T11:33:05-04:00",
+    "is_clean_pr": false,
+    "pr_title": "Accept any whitespace in SQLite constraint reflection patterns",
+    "changed_py_files": [
+      "lib/sqlalchemy/dialects/sqlite/base.py"
+    ],
+    "diff_stats": {
+      "files": 3,
+      "py_files": 1,
+      "added": 88,
+      "deleted": 10,
+      "py_added": 17,
+      "py_deleted": 10
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": null,
+    "pr_body": "Fixed issue in SQLite reflection where the name of a PRIMARY KEY,\nUNIQUE or FOREIGN KEY constraint would be reflected as None if the\nCONSTRAINT <name> clause were separated from the keyword that\nfollows it by a newline rather than by spaces.  As SQLite stores\nthe CREATE TABLE statement as it was originally typed, this\naffected tables created from hand-written DDL that spans multiple\nlines.  The regular expressions used to recover constraint names,\nas well as the ON UPDATE / ON DELETE, DEFERRABLE and INITIALLY\noptions of a foreign key constraint, now accept any whitespace\nbetween tokens.\n\nFixes: #13528\nChange-Id: Ic7167982a52276f3813526f78dad52048e93d799",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "11bcd5cc95deeb64e5f7c61a3c7b38f7fea8c05c",
+      "fix_date": "2026-09-04T17:28:20Z",
+      "fix_pr_number": null,
+      "fix_message": "Merge \"fix catastrophic backtracking in sqlite foreign key reflection regex\" into main",
+      "blamed_files": [
+        "lib/sqlalchemy/dialects/sqlite/base.py"
+      ],
+      "blamed_lines": {
+        "lib/sqlalchemy/dialects/sqlite/base.py": [
+          2718,
+          2719,
+          2720,
+          2721,
+          2722,
+          2723,
+          2724,
+          2725
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/lib/sqlalchemy/dialects/sqlite/base.py b/lib/sqlalchemy/dialects/sqlite/base.py\nindex f484d56e..a7e5a700 100644\n--- a/lib/sqlalchemy/dialects/sqlite/base.py\n+++ b/lib/sqlalchemy/dialects/sqlite/base.py\n@@ -2147,6 +2147,25 @@ class SQLiteExecutionContext(default.DefaultExecutionContext):\n             return colname, None\n \n \n+# regexp that locates a FOREIGN KEY clause within the verbatim CREATE TABLE\n+# text that sqlite stores in sqlite_master.  the referred-columns group\n+# requires a non-empty separator between column tokens; an earlier form made\n+# the separator optional, which turned the repeat into a nested quantifier and\n+# let a long word run backtrack exponentially.  kept at module level so it can\n+# be exercised directly from the tests.\n+FK_PATTERN = re.compile(\n+    r'(?:CONSTRAINT\\s+(?:\"(.+?)\"|(\\w+))\\s+)?'\n+    r\"FOREIGN\\s+KEY\\s*\\(\\s*(.+?)\\s*\\)\\s+\"\n+    r'REFERENCES\\s+(?:(?:\"(.+?)\")|([a-z0-9_]+))\\s*\\(\\s*((?:\"[^\"]+\"|[a-z0-9_]+)(?:(?:\\s*,\\s*|\\s+)(?:\"[^\"]+\"|[a-z0-9_]+))*\\s*)\\)\\s*'  # noqa: E501\n+    r\"((?:ON\\s+(?:DELETE|UPDATE)\\s+\"\n+    r\"(?:SET\\s+NULL|SET\\s+DEFAULT|CASCADE|RESTRICT|\"\n+    r\"NO\\s+ACTION)\\s*)*)\"\n+    r\"((?:NOT\\s+)?DEFERRABLE)?\"\n+    r\"(?:\\s+INITIALLY\\s+(DEFERRED|IMMEDIATE))?\",\n+    re.I,\n+)\n+\n+\n class SQLiteDialect(default.DefaultDialect):\n     name = \"sqlite\"\n     supports_alter = False\n@@ -2714,17 +2733,7 @@ class SQLiteDialect(default.DefaultDialect):\n             # FKs, namely the name of the constraint and other options.\n             # so parsing the columns is really about matching it up to what\n             # we already have.\n-            FK_PATTERN = (\n-                r'(?:CONSTRAINT\\s+(?:\"(.+?)\"|(\\w+))\\s+)?'\n-                r\"FOREIGN\\s+KEY\\s*\\(\\s*(.+?)\\s*\\)\\s+\"\n-                r'REFERENCES\\s+(?:(?:\"(.+?)\")|([a-z0-9_]+))\\s*\\(\\s*((?:(?:\"[^\"]+\"|[a-z0-9_]+)\\s*(?:,\\s*)?)+)\\)\\s*'  # noqa: E501\n-                r\"((?:ON\\s+(?:DELETE|UPDATE)\\s+\"\n-                r\"(?:SET\\s+NULL|SET\\s+DEFAULT|CASCADE|RESTRICT|\"\n-                r\"NO\\s+ACTION)\\s*)*)\"\n-                r\"((?:NOT\\s+)?DEFERRABLE)?\"\n-                r\"(?:\\s+INITIALLY\\s+(DEFERRED|IMMEDIATE))?\"\n-            )\n-            for match in re.finditer(FK_PATTERN, table_data, re.I):\n+            for match in FK_PATTERN.finditer(table_data):\n                 (\n                     constraint_quoted_name,\n                     constraint_name,\n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "sqlalchemy__sqlalchemy__bug__commit__37c48466__gt1",
+        "file": "lib/sqlalchemy/dialects/sqlite/base.py",
+        "files": [
+          "lib/sqlalchemy/dialects/sqlite/base.py"
+        ],
+        "lines": [
+          2718,
+          2719,
+          2720,
+          2721,
+          2722,
+          2723,
+          2724,
+          2725
+        ],
+        "description": "[回溯修复 11bcd5cc] Merge \"fix catastrophic backtracking in sqlite foreign key reflection regex\" into main",
+        "keywords": [
+          "sqlite",
+          "default",
+          "foreign",
+          "key",
+          "lib",
+          "sqlalchemy",
+          "dialects",
+          "base",
+          "fk_pattern",
+          "set",
+          "constraint",
+          "columns"
+        ],
+        "fix_sha": "11bcd5cc95deeb64e5f7c61a3c7b38f7fea8c05c",
+        "fix_diff_excerpt": "diff --git a/lib/sqlalchemy/dialects/sqlite/base.py b/lib/sqlalchemy/dialects/sqlite/base.py\nindex f484d56e..a7e5a700 100644\n--- a/lib/sqlalchemy/dialects/sqlite/base.py\n+++ b/lib/sqlalchemy/dialects/sqlite/base.py\n@@ -2147,6 +2147,25 @@ class SQLiteExecutionContext(default.DefaultExecutionContext):\n             return colname, None\n \n \n+# regexp that locates a FOREIGN KEY clause within the verbatim CREATE TABLE\n+# text that sqlite stores in sqlite_master.  the referred-columns group\n+# requires a non-empty separator between column tokens; an earlier form made\n+# the separator optional, which turned the repeat into a nested quantifier and\n+# let a long word run backtrack exponentially.  kept at module level so it can\n+# be exercised directly from the tests.\n+FK_PATTERN = re.compile(\n+    r'(?:CONSTRAINT\\s+(?:\"(.+?)\"|(\\w+))\\s+)?'\n+    r\"FOREIGN\\s+KEY\\s*\\(\\s*(.+?)\\s*\\)\\s+\"\n+    r'REFERENCES\\s+(?:(?:\"(.+?)\")|([a-z0-9_]+))\\s*\\(\\s*((?:\"[^\"]+\"|[a-z0-9_]+)(?:(?:\\s*,\\s*|\\s+)(?:\"[^\"]+\"|[a-z0-9_]+))*\\s*)\\)\\s*'  # noqa: E501\n+    r\"((?:ON\\s+(?:DELETE|UPDATE)\\s+\"\n+    r\"(?:SET\\s+NULL|SET\\s+DEFAULT|CASCADE|RESTRICT|\"\n+    r\"NO\\s+ACTION)\\s*)*)\"\n+    r\"((?:NOT\\s+)?DEFERRABLE)?\"\n+    r\"(?:\\s+INITIALLY\\s+(DEFERRED|IMMEDIATE))?\",\n+    re.I,\n+)\n+\n+\n class SQLiteDialect(default.DefaultDialect):\n     name = \"sqlite\"\n     supports_alter = False\n@@ -2714,17 +2733,7 @@ class SQLiteDialect(default.DefaultDialect):\n             # FKs, namely the name of the constraint and other options.\n             # so parsing the columns is really about matching it up to what\n             # we already have.\n-            FK_PATTERN = (\n-                r'(?:CONSTRAINT\\s+(?:\"(.+?)\"|(\\w+))\\s+)?'\n-                r\"FOREIGN\\s+KEY\\s*\\(\\s*(.+?)\\s*\\)\\s+\"\n-                r'REFERENCES\\s+(?:(?:\"(.+?)\")|([a-z0-9_]+))\\s*\\(\\s*((?:(?:\"[^\"]+\"|[a-z0-9_]+)\\s*(?:,\\s*)?)+)\\)\\s*'  # noqa: E501\n-                r\"((?:ON\\s+(?:DELETE|UPDATE)\\s+\"\n-                r\"(?:SET\\s+NULL|SET\\s+DEFAULT|CASCADE|RESTRICT|\"\n-                r\"NO\\s+ACTION)\\s*)*)\"\n-                r\"((?:NOT\\s+)?DEFERRABLE)?\"\n-                r\"(?:\\s+INITIALLY\\s+(DEFERRED|IMMEDIATE))?\"\n-            )\n-            for match in re.finditer(FK_PATTERN, table_data, re.I):\n+            for match in FK_PATTERN.finditer(table_data):\n                 (\n                     constraint_quoted_name,\n                     constraint_name,\n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "sqlalchemy__sqlalchemy__bug__commit__7111dc0c",
+    "repo": "sqlalchemy/sqlalchemy",
+    "repo_url": "https://github.com/sqlalchemy/sqlalchemy.git",
+    "base_sha": "8f7138326cf48a1394417aa492ad083b3400c529",
+    "head_sha": "7111dc0cbaae2070173e9f4a054745ee7d036dfa",
+    "intro_date": "2025-08-31T18:53:01-04:00",
+    "is_clean_pr": false,
+    "pr_title": "add RegistryEvents",
+    "changed_py_files": [
+      "lib/sqlalchemy/orm/__init__.py",
+      "lib/sqlalchemy/orm/decl_api.py",
+      "lib/sqlalchemy/orm/events.py",
+      "lib/sqlalchemy/orm/mapper.py",
+      "lib/sqlalchemy/orm/properties.py",
+      "lib/sqlalchemy/orm/util.py",
+      "lib/sqlalchemy/sql/sqltypes.py",
+      "lib/sqlalchemy/sql/type_api.py",
+      "lib/sqlalchemy/util/typing.py"
+    ],
+    "diff_stats": {
+      "files": 14,
+      "py_files": 9,
+      "added": 915,
+      "deleted": 75,
+      "py_added": 433,
+      "py_deleted": 48
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": null,
+    "pr_body": "Added :class:`_orm.RegistryEvents` event class that allows event listeners\nto be established on a :class:`_orm.registry` object. The new class\nprovides three events: :meth:`_orm.RegistryEvents.resolve_type_annotation`\nwhich allows customization of type annotation resolution that can\nsupplement or replace the use of the\n:paramref:`.registry.type_annotation_map` dictionary, including that it can\nbe helpful with custom resolution for complex types such as those of\n:pep:`695`, as well as :meth:`_orm.RegistryEvents.before_configured` and\n:meth:`_orm.RegistryEvents.after_configured`, which are registry-local\nforms of the mapper-wide version of these hooks.\n\nFixes: #9832\nChange-Id: I32b55de8625ec435edf916a91e65f61fda50cd51",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": {
+      "method": "revert",
+      "fix_sha": "5333228bd76d9f226aa23c4b4a5a4361343fdb2d",
+      "fix_date": "2025-09-15T17:26:29-04:00",
+      "fix_pr_number": null,
+      "fix_message": "Revert \"add RegistryEvents\"",
+      "blamed_files": [
+        "lib/sqlalchemy/orm/__init__.py",
+        "lib/sqlalchemy/orm/decl_api.py",
+        "lib/sqlalchemy/orm/events.py",
+        "lib/sqlalchemy/orm/mapper.py",
+        "lib/sqlalchemy/orm/properties.py",
+        "lib/sqlalchemy/orm/util.py",
+        "lib/sqlalchemy/sql/sqltypes.py",
+        "lib/sqlalchemy/sql/type_api.py",
+        "lib/sqlalchemy/util/typing.py"
+      ],
+      "blamed_lines": {
+        "lib/sqlalchemy/orm/__init__.py": [],
+        "lib/sqlalchemy/orm/decl_api.py": [],
+        "lib/sqlalchemy/orm/events.py": [],
+        "lib/sqlalchemy/orm/mapper.py": [],
+        "lib/sqlalchemy/orm/properties.py": [],
+        "lib/sqlalchemy/orm/util.py": [],
+        "lib/sqlalchemy/sql/sqltypes.py": [],
+        "lib/sqlalchemy/sql/type_api.py": [],
+        "lib/sqlalchemy/util/typing.py": []
+      },
+      "fix_diff_excerpt": "diff --git a/lib/sqlalchemy/orm/__init__.py b/lib/sqlalchemy/orm/__init__.py\nindex 38bcb76b..bd957fb4 100644\n--- a/lib/sqlalchemy/orm/__init__.py\n+++ b/lib/sqlalchemy/orm/__init__.py\n@@ -67,7 +67,6 @@ from .decl_api import mapped_as_dataclass as mapped_as_dataclass\n from .decl_api import MappedAsDataclass as MappedAsDataclass\n from .decl_api import registry as registry\n from .decl_api import synonym_for as synonym_for\n-from .decl_api import TypeResolve as TypeResolve\n from .decl_base import MappedClassProtocol as MappedClassProtocol\n from .descriptor_props import Composite as Composite\n from .descriptor_props import CompositeProperty as CompositeProperty\n@@ -79,7 +78,6 @@ from .events import InstanceEvents as InstanceEvents\n from .events import InstrumentationEvents as InstrumentationEvents\n from .events import MapperEvents as MapperEvents\n from .events import QueryEvents as QueryEvents\n-from .events import RegistryEvents as RegistryEvents\n from .events import SessionEvents as SessionEvents\n from .identity import IdentityMap as IdentityMap\n from .instrumentation import ClassManager as ClassManager\ndiff --git a/lib/sqlalchemy/orm/decl_api.py b/lib/sqlalchemy/orm/decl_api.py\nindex da8440ff..7200faee 100644\n--- a/lib/sqlalchemy/orm/decl_api.py\n+++ b/lib/sqlalchemy/orm/decl_api.py\n@@ -63,8 +63,6 @@ from .state import InstanceState\n from .. import exc\n from .. import inspection\n from .. import util\n-from ..event import dispatcher\n-from ..event import EventTarget\n from ..sql import sqltypes\n from ..sql.base import _NoArg\n from ..sql.elements import SQLCoreOperations\n@@ -88,7 +86,7 @@ if TYPE_CHECKING:\n     from .interfaces import MapperProperty\n     from .state import InstanceState  # noqa\n     from ..sql._typing import _TypeEngineArgument\n-    from ..util.typing import _MatchedOnType\n+    from ..sql.type_api import _MatchedOnType\n \n _T = TypeVar(\"_T\", bound=Any)\n \n@@ -1105,7 +1103,7 @@ def declarative_base(\n     )\n \n \n-class registry(EventTarget):\n+class registry:\n     \"\"\"Generalized registry for mapping classes.\n \n     The :class:`_orm.registry` serves as the basis for maintaining a collection\n@@ -1146,7 +1144,6 @@ class registry(EventTarget):\n     _dependents: Set[_RegistryType]\n     _dependencies: Set[_RegistryType]\n     _new_mappers: bool\n-    dispatch: dispatcher[\"registry\"]\n \n     def __init__(\n         self,\n@@ -1229,53 +1226,6 @@ class registry(EventTarge"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "sqlalchemy__sqlalchemy__bug__commit__7111dc0c__gt1",
+        "file": "lib/sqlalchemy/orm/__init__.py",
+        "files": [
+          "lib/sqlalchemy/orm/__init__.py",
+          "lib/sqlalchemy/orm/decl_api.py",
+          "lib/sqlalchemy/orm/events.py",
+          "lib/sqlalchemy/orm/mapper.py",
+          "lib/sqlalchemy/orm/properties.py",
+          "lib/sqlalchemy/orm/util.py",
+          "lib/sqlalchemy/sql/sqltypes.py",
+          "lib/sqlalchemy/sql/type_api.py",
+          "lib/sqlalchemy/util/typing.py"
+        ],
+        "lines": [],
+        "description": "[回溯修复 5333228b] Revert \"add RegistryEvents\"（影响文件: lib/sqlalchemy/orm/__init__.py, lib/sqlalchemy/orm/decl_api.py, lib/sqlalchemy/orm/events.py, lib/sqlalchemy/orm/mapper.py, lib/sqlalchemy/orm/properties.py, lib/sqlalchemy/orm/util.py, lib/sqlalchemy/sql/sqltypes.py, lib/sqlalchemy/sql/type_api.py, lib/sqlalchemy/util/typing.py）",
+        "keywords": [
+          "decl_api",
+          "registry",
+          "lib",
+          "sqlalchemy",
+          "orm",
+          "events",
+          "__init__",
+          "sql",
+          "registryevents",
+          "eventtarget",
+          "diff",
+          "git"
+        ],
+        "fix_sha": "5333228bd76d9f226aa23c4b4a5a4361343fdb2d",
+        "fix_diff_excerpt": "diff --git a/lib/sqlalchemy/orm/__init__.py b/lib/sqlalchemy/orm/__init__.py\nindex 38bcb76b..bd957fb4 100644\n--- a/lib/sqlalchemy/orm/__init__.py\n+++ b/lib/sqlalchemy/orm/__init__.py\n@@ -67,7 +67,6 @@ from .decl_api import mapped_as_dataclass as mapped_as_dataclass\n from .decl_api import MappedAsDataclass as MappedAsDataclass\n from .decl_api import registry as registry\n from .decl_api import synonym_for as synonym_for\n-from .decl_api import TypeResolve as TypeResolve\n from .decl_base import MappedClassProtocol as MappedClassProtocol\n from .descriptor_props import Composite as Composite\n from .descriptor_props import CompositeProperty as CompositeProperty\n@@ -79,7 +78,6 @@ from .events import InstanceEvents as InstanceEvents\n from .events import InstrumentationEvents as InstrumentationEvents\n from .events import MapperEvents as MapperEvents\n from .events import QueryEvents as QueryEvents\n-from .events import RegistryEvents as RegistryEvents\n from .events import SessionEvents as SessionEvents\n from .identity import IdentityMap as IdentityMap\n from .instrumentation import ClassManager as ClassManager\ndiff --git a/lib/sqlalchemy/orm/decl_api.py b/lib/sqlalchemy/orm/decl_api.py\nindex da8440ff..7200faee 100644\n--- a/lib/sqlalchemy/orm/decl_api.py\n+++ b/lib/sqlalchemy/orm/decl_api.py\n@@ -63,8 +63,6 @@ from .state import InstanceState\n from .. import exc\n from .. import inspection\n from .. import util\n-from ..event import dispatcher\n-from ..event import EventTarget\n from ..sql import sqltypes\n from ..sql.base import _NoArg\n from ..sql.elements import SQLCoreOperations\n@@ -88,7 +86,7 @@ if TYPE_CHECKING:\n     from .interfaces import MapperProperty\n     from .state import InstanceState  # noqa\n     from ..sql._typing import _TypeEngineArgument\n-    from ..util.typing import _MatchedOnType\n+    from ..sql.type_api import _MatchedOnType\n \n _T = TypeVar(\"_T\", bound=Any)\n \n@@ -1105,7 +1103,7 @@ def declarative_base(\n     )\n \n \n-class registry(EventTarget):\n+class registry:\n     \"\"\"Generalized registry for mapping classes.\n \n     The :class:`_orm.registry` serves as the basis for maintaining a collection\n@@ -1146,7 +1144,6 @@ class registry(EventTarget):\n     _dependents: Set[_RegistryType]\n     _dependencies: Set[_RegistryType]\n     _new_mappers: bool\n-    dispatch: dispatcher[\"registry\"]\n \n     def __init__(\n         self,\n@@ -1229,53 +1226,6 @@ class registry(EventTarge"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "sqlalchemy__sqlalchemy__clean__commit__eac5b677",
+    "repo": "sqlalchemy/sqlalchemy",
+    "repo_url": "https://github.com/sqlalchemy/sqlalchemy.git",
+    "base_sha": "63885906e8a5f6ad479e591e4f5716b486ef1df6",
+    "head_sha": "eac5b6771366af7fc0af2b4dd39044a5dc82daeb",
+    "intro_date": "2026-01-16T15:38:31Z",
+    "is_clean_pr": true,
+    "pr_title": "Merge \"correct mariadb sequence behavior when cycle=False\" into main",
+    "changed_py_files": [
+      "lib/sqlalchemy/dialects/mysql/base.py",
+      "lib/sqlalchemy/dialects/mysql/mariadb.py",
+      "lib/sqlalchemy/sql/compiler.py"
+    ],
+    "diff_stats": {
+      "files": 6,
+      "py_files": 3,
+      "added": 121,
+      "deleted": 3,
+      "py_added": 13,
+      "py_deleted": 3
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": null,
+    "pr_body": "",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "sqlalchemy__sqlalchemy__clean__pr13342__ea1a30f4",
+    "repo": "sqlalchemy/sqlalchemy",
+    "repo_url": "https://github.com/sqlalchemy/sqlalchemy.git",
+    "base_sha": "18370a09109391196e4b7c264d06f53041b168e8",
+    "head_sha": "ea1a30f4606eeaee7d696e0d1291a3501ff1fc8a",
+    "intro_date": "2026-06-12T05:19:16+08:00",
+    "is_clean_pr": true,
+    "pr_title": "Document quoted_name use for PostgreSQL INHERITS (#13342)",
+    "changed_py_files": [
+      "lib/sqlalchemy/dialects/postgresql/base.py",
+      "lib/sqlalchemy/sql/elements.py"
+    ],
+    "diff_stats": {
+      "files": 3,
+      "py_files": 2,
+      "added": 39,
+      "deleted": 3,
+      "py_added": 22,
+      "py_deleted": 3
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 13342,
+    "pr_body": "",
+    "concern_hints": [
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "urllib3__urllib3__bug__commit__c19571de",
+    "repo": "urllib3/urllib3",
+    "repo_url": "https://github.com/urllib3/urllib3.git",
+    "base_sha": "816fcf04528bc0f89672e13398eb813dcc892490",
+    "head_sha": "c19571de34c47de3a766541b041637ba5f716ed7",
+    "intro_date": "2025-12-05T16:40:41+02:00",
+    "is_clean_pr": false,
+    "pr_title": "Merge commit from fork",
+    "changed_py_files": [
+      "noxfile.py",
+      "src/urllib3/response.py"
+    ],
+    "diff_stats": {
+      "files": 8,
+      "py_files": 2,
+      "added": 621,
+      "deleted": 154,
+      "py_added": 252,
+      "py_deleted": 43
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": null,
+    "pr_body": "* Prevent decompression bomb for zstd in Python 3.14\n\n* Add experimental `decompress_iter` for Brotli\n\n* Update changes for Brotli\n\n* Add `GzipDecoder.decompress_iter`\n\n* Test https://github.com/python-hyper/brotlicffi/pull/207\n\n* Pin Brotli\n\n* Add `decompress_iter` to all decoders and make tests pass\n\n* Pin brotlicffi to an official release\n\n* Revert changes to response.py\n\n* Add `max_length` parameter to all `decompress` methods\n\n* Fix the `test_brotlipy` session\n\n* Unset `_data` on gzip error\n\n* Add a test for memory usage\n\n* Test more methods\n\n* Fix the test for `stream`\n\n* Cover more lines with tests\n\n* Add more coverage\n\n* Make `read1` a bit more efficient\n\n* Fix PyPy tests for Brotli\n\n* Revert an unnecessarily moved check\n\n* Add some comments\n\n* Leave just one `self._obj.decompress` call in `GzipDecoder`\n\n* Refactor test params\n\n* Test reads with all data already in the decompressor\n\n* Prevent needless copying of data decoded with `max_length`\n\n* Rename the changed test\n\n* Note that responses of unknown length should be streamed too\n\n* Add a changelog entry\n\n* Avoid returning a memory view from `BytesQueueBuffer`\n\n* Add one more note to the changelog entry",
+    "concern_hints": [
+      "security",
+      "interface_contract"
+    ],
+    "backtrack": {
+      "method": "blame_fix",
+      "fix_sha": "fdbc9b7007b69458439df1d374839cd96308568a",
+      "fix_date": "2026-11-11T07:46:08-08:00",
+      "fix_pr_number": 5315,
+      "fix_message": "Fix gzip multi-member decoding after a bounded read (#5315)",
+      "blamed_files": [
+        "src/urllib3/response.py"
+      ],
+      "blamed_lines": {
+        "src/urllib3/response.py": [
+          173,
+          174,
+          179,
+          180,
+          181
+        ]
+      },
+      "fix_diff_excerpt": "diff --git a/src/urllib3/response.py b/src/urllib3/response.py\nindex c5daccf..8f22619 100644\n--- a/src/urllib3/response.py\n+++ b/src/urllib3/response.py\n@@ -200,16 +200,17 @@ class GzipDecoder(ContentDecoder):\n             self._unconsumed_tail = data = (\n                 self._obj.unconsumed_tail or self._obj.unused_data\n             )\n+            # When the end of a gzip member is reached, a new decompressor\n+            # must be created for unused (possibly future) data.\n+            if data and self._obj.eof:\n+                self._state = GzipDecoderState.OTHER_MEMBERS\n+                self._obj = zlib.decompressobj(16 + zlib.MAX_WBITS)\n+\n             if max_length > 0 and len(ret) >= max_length:\n                 break\n \n             if not data:\n                 return ret if isinstance(ret, bytes) else bytes(ret)\n-            # When the end of a gzip member is reached, a new decompressor\n-            # must be created for unused (possibly future) data.\n-            if self._obj.eof:\n-                self._state = GzipDecoderState.OTHER_MEMBERS\n-                self._obj = zlib.decompressobj(16 + zlib.MAX_WBITS)\n \n         return ret if isinstance(ret, bytes) else bytes(ret)\n \n"
+    },
+    "expected_bugs": [
+      {
+        "bug_id": "urllib3__urllib3__bug__commit__c19571de__gt1",
+        "file": "src/urllib3/response.py",
+        "files": [
+          "src/urllib3/response.py"
+        ],
+        "lines": [
+          173,
+          174,
+          179,
+          180,
+          181
+        ],
+        "description": "[回溯修复 fdbc9b70] Fix gzip multi-member decoding after a bounded read (#5315)",
+        "keywords": [
+          "data",
+          "ret",
+          "_obj",
+          "member",
+          "zlib",
+          "gzip",
+          "decompressor",
+          "src",
+          "urllib3",
+          "response",
+          "bytes",
+          "read"
+        ],
+        "fix_sha": "fdbc9b7007b69458439df1d374839cd96308568a",
+        "fix_diff_excerpt": "diff --git a/src/urllib3/response.py b/src/urllib3/response.py\nindex c5daccf..8f22619 100644\n--- a/src/urllib3/response.py\n+++ b/src/urllib3/response.py\n@@ -200,16 +200,17 @@ class GzipDecoder(ContentDecoder):\n             self._unconsumed_tail = data = (\n                 self._obj.unconsumed_tail or self._obj.unused_data\n             )\n+            # When the end of a gzip member is reached, a new decompressor\n+            # must be created for unused (possibly future) data.\n+            if data and self._obj.eof:\n+                self._state = GzipDecoderState.OTHER_MEMBERS\n+                self._obj = zlib.decompressobj(16 + zlib.MAX_WBITS)\n+\n             if max_length > 0 and len(ret) >= max_length:\n                 break\n \n             if not data:\n                 return ret if isinstance(ret, bytes) else bytes(ret)\n-            # When the end of a gzip member is reached, a new decompressor\n-            # must be created for unused (possibly future) data.\n-            if self._obj.eof:\n-                self._state = GzipDecoderState.OTHER_MEMBERS\n-                self._obj = zlib.decompressobj(16 + zlib.MAX_WBITS)\n \n         return ret if isinstance(ret, bytes) else bytes(ret)\n \n"
+      }
+    ],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  },
+  {
+    "id": "urllib3__urllib3__clean__pr5239__c34a8bec",
+    "repo": "urllib3/urllib3",
+    "repo_url": "https://github.com/urllib3/urllib3.git",
+    "base_sha": "10794eabe13e9141e180d528e1e8d79b535c0ee8",
+    "head_sha": "c34a8bec6534661d5d225ccbbbe6ee604a7192b1",
+    "intro_date": "2026-09-11T03:31:29+05:30",
+    "is_clean_pr": true,
+    "pr_title": "Read the request body in dummyserver handlers that ignore it (#5239)",
+    "changed_py_files": [
+      "dummyserver/app.py"
+    ],
+    "diff_stats": {
+      "files": 2,
+      "py_files": 1,
+      "added": 8,
+      "deleted": 1,
+      "py_added": 7,
+      "py_deleted": 1
+    },
+    "language": "python",
+    "kind": "real_git_pr",
+    "pr_number": 5239,
+    "pr_body": "",
+    "concern_hints": [
+      "interface_contract",
+      "correctness"
+    ],
+    "backtrack": null,
+    "expected_bugs": [],
+    "acceptable_findings": [],
+    "curation_status": "auto_backtracked"
+  }
+]
