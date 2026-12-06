@@ -37,6 +37,7 @@ from code_review_agent.eval.real_pr_schema import (
     DEFAULT_S0_RESULTS_DIR,
     compute_sha256,
     load_adjudications,
+    repo_slug_tokens,
     validate_real_pr_dataset,
     verify_dataset_lock,
 )
@@ -318,10 +319,7 @@ def _effective_bug_keywords(bug: dict[str, Any], *, repo: str = "") -> list[str]
         bid = str(bug.get("bug_id") or "")
         if "__bug__" in bid:
             repo_str = bid.split("__bug__", 1)[0]
-    if repo_str:
-        for tok in re.findall(r"[a-z0-9_]+", repo_str.lower().replace("-", "_").replace("/", "_")):
-            if tok:
-                excluded.add(tok)
+    excluded |= repo_slug_tokens(repo_str)
 
     for fp in (bug.get("files") or [bug.get("file", "")]):
         norm = _norm_path(str(fp or ""))
@@ -629,9 +627,54 @@ def _is_failed_run(run: dict[str, Any]) -> bool:
     return bool(_run_failure_reasons(run.get("meta") or {}))
 
 
-def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
-    valid_runs = [r for r in runs if not _is_failed_run(r)]
+def _run_case_id(run: dict[str, Any]) -> str:
+    return str((run.get("score") or {}).get("case_id") or "")
+
+
+def compute_paired_case_ids(
+    all_repeat_runs: list[dict[str, list[dict[str, Any]]]],
+    variants: list[str],
+) -> set[str]:
+    """
+    配对比较口径：只保留**所有变体在所有重复中均成功**的用例。
+
+    各变体失败的用例不同（关注点模式每分片 4 个审查者，比通用模式更容易至少失败一个；
+    v0.4 把 critic 失败也计入 review_errors），按各自成功用例算指标会让变体间分母不同、
+    且系统性剔除大 PR 等难样本。取全局交集后，主表每个数字都基于同一批 PR。
+    """
+    paired: set[str] | None = None
+    for rep in all_repeat_runs:
+        for v in variants:
+            ok = {_run_case_id(r) for r in rep.get(v, []) if not _is_failed_run(r)}
+            paired = ok if paired is None else paired & ok
+    return paired or set()
+
+
+def aggregate_single_repeat(
+    variant: str,
+    runs: list[dict[str, Any]],
+    *,
+    paired_case_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    """
+    汇总单个变体单次重复的指标。
+
+    - 质量 / 成本主指标：只算成功用例，传入 `paired_case_ids` 时再限定到配对用例集；
+    - 可靠性指标（失败率、含失败用例召回、全部运行的 Token/花费、异常计数）：按全部运行计算，
+      避免失败运行的成本与漏报从报告中消失。
+    """
     failed_runs = [r for r in runs if _is_failed_run(r)]
+    own_valid_runs = [r for r in runs if not _is_failed_run(r)]
+    if paired_case_ids is None:
+        valid_runs = own_valid_runs
+    else:
+        valid_runs = [r for r in own_valid_runs if _run_case_id(r) in paired_case_ids]
+
+    n_all = len(runs)
+    tp_all = sum(int(r["score"]["tp_known"]) for r in runs)
+    fn_all = sum(int(r["score"]["fn_known"]) for r in runs)
+    tokens_all = sum(int(r["trace"].get("total_tokens", 0)) for r in runs)
+    cost_all = sum(float(r["trace"].get("estimated_cost_usd", 0.0)) for r in runs)
 
     tp_known = sum(r["score"]["tp_known"] for r in valid_runs)
     fn_known = sum(r["score"]["fn_known"] for r in valid_runs)
@@ -674,9 +717,15 @@ def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[st
     return {
         "variant": variant,
         "cases": n_valid,
-        "total_cases": len(runs),
+        "own_valid_cases": len(own_valid_runs),
+        "total_cases": n_all,
         "failed_cases": len(failed_runs),
-        "failed_case_ids": [str((r.get("score") or {}).get("case_id") or "") for r in failed_runs],
+        "failed_case_ids": [_run_case_id(r) for r in failed_runs],
+        "failure_rate": round(len(failed_runs) / n_all, 4) if n_all else 0.0,
+        "known_bug_recall_all_runs": round(tp_all / (tp_all + fn_all), 4) if (tp_all + fn_all) else 0.0,
+        "avg_tokens_per_pr_all_runs": round(tokens_all / n_all, 1) if n_all else 0.0,
+        "avg_cost_usd_per_pr_all_runs": round(cost_all / n_all, 5) if n_all else 0.0,
+        "total_cost_usd_all_runs": round(cost_all, 5),
         "tp_known": tp_known,
         "fn_known": fn_known,
         "total_findings": total_findings,
@@ -712,9 +761,15 @@ def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[st
 def aggregate_repeats(
     variants: list[str],
     per_rep_summaries: list[dict[str, dict[str, Any]]],
+    *,
+    paired_case_ids: set[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
     metric_keys = (
+        "failure_rate",
+        "known_bug_recall_all_runs",
+        "avg_tokens_per_pr_all_runs",
+        "avg_cost_usd_per_pr_all_runs",
         "known_bug_recall",
         "strict_known_precision",
         "clean_pr_fpr",
@@ -746,8 +801,11 @@ def aggregate_repeats(
             entry["adjudicated_precision_mean"] = None
             entry["adjudicated_precision_ci95"] = None
 
+        entry["paired_case_count"] = len(paired_case_ids) if paired_case_ids is not None else None
         entry["valid_cases_total"] = sum(r["cases"] for r in reps)
+        entry["own_valid_cases_total"] = sum(r.get("own_valid_cases", r["cases"]) for r in reps)
         entry["total_cases_total"] = sum(r.get("total_cases", r["cases"]) for r in reps)
+        entry["total_cost_usd_all_runs"] = round(sum(r.get("total_cost_usd_all_runs", 0.0) for r in reps), 5)
         entry["failed_cases_total"] = sum(r.get("failed_cases", 0) for r in reps)
         entry["failed_case_ids"] = sorted({cid for r in reps for cid in (r.get("failed_case_ids") or []) if cid})
         entry["tp_known_total"] = sum(r["tp_known"] for r in reps)
@@ -788,6 +846,7 @@ def render_s0_report_markdown(
     is_mock_pipeline_test: bool,
     model_info: dict[str, Any],
     code_sha: str,
+    paired_case_ids: set[str] | None = None,
 ) -> str:
     bug_prs = sum(1 for c in dataset if not c.get("is_clean_pr"))
     clean_prs = sum(1 for c in dataset if c.get("is_clean_pr"))
@@ -819,6 +878,26 @@ def render_s0_report_markdown(
             "",
             "## 1. 三类核心指标（§13.1：召回 / 精确 / 成本与噪声）",
             "",
+        ]
+    )
+    if paired_case_ids is not None:
+        paired_bug = sum(1 for c in dataset if c["id"] in paired_case_ids and not c.get("is_clean_pr"))
+        paired_clean = sum(1 for c in dataset if c["id"] in paired_case_ids and c.get("is_clean_pr"))
+        n_paired = paired_bug + paired_clean
+        if n_paired == 0:
+            lines.append(
+                "> **⚠️ 配对用例集为空**：没有任何用例在所有变体、所有重复中都成功，下表主指标没有意义，请先看第 2 节的失败情况。"
+            )
+        else:
+            share = n_paired / len(dataset) * 100 if dataset else 0.0
+            lines.append(
+                f"> **主指标为配对口径**：只统计所有变体在所有重复中均成功的 `{n_paired}` 个用例"
+                f"（`{paired_bug}` Bug + `{paired_clean}` Clean，占数据集 {share:.0f}%），"
+                "保证各变体基于同一批 PR 比较；各变体自身的失败率与含失败用例的结果见第 2 节。"
+            )
+        lines.append("")
+    lines.extend(
+        [
             "| 后端变体 | 已知缺陷召回 (Recall, 95% CI) | 严格精确率 (Known-only) | 人工裁决精确率 | 干净 PR 误报率 | 评论/PR | p50 / p95 时延 (ms) | 平均 Token/PR | 均价 (USD/PR) |",
             "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
@@ -844,13 +923,48 @@ def render_s0_report_markdown(
     lines.extend(
         [
             "",
-            "## 2. 观测指标（§13.2 只观测、不设目标）",
+            "## 2. 运行可靠性（全部运行口径，含失败用例）",
             "",
-            "| 后端变体 | 有效/总用例 | Known TP / FN | 额外告警 | 待裁决 | 折叠 / T4 降级 | Prefix 缓存命中率 | 验证驳回 / 不确定率 | 审计池 | Case/Review/Verifier 异常 |",
-            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            "| 后端变体 | 失败率 | 失败 / 总运行 | 含失败召回（失败计为漏报） | 平均 Token/PR | 均价 (USD/PR) | 总花费 (USD) | Case/Review/Verifier 异常 |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
     )
     failed_notes: list[str] = []
+    for v in variants:
+        s = stats[v]
+        total_cnt = s.get("total_cases_total", len(dataset) * repeats)
+        lines.append(
+            f"| `{v}` | {_fmt_pct(s.get('failure_rate_mean', 0.0), s.get('failure_rate_ci95', 0.0))} "
+            f"| {s.get('failed_cases_total', 0)} / {total_cnt} "
+            f"| {_fmt_pct(s.get('known_bug_recall_all_runs_mean', 0.0), s.get('known_bug_recall_all_runs_ci95', 0.0))} "
+            f"| {s.get('avg_tokens_per_pr_all_runs_mean', 0.0):.0f} "
+            f"| ${s.get('avg_cost_usd_per_pr_all_runs_mean', 0.0):.4f} "
+            f"| ${s.get('total_cost_usd_all_runs', 0.0):.4f} "
+            f"| {s['case_errors_total']} / {s['review_errors_total']} / {s.get('verifier_errors_total', 0)} |"
+        )
+        if s.get("failed_cases_total", 0) > 0:
+            ids_preview = ", ".join(f"`{cid}`" for cid in (s.get("failed_case_ids") or [])[:10])
+            failed_notes.append(f"`{v}` 失败 `{s['failed_cases_total']}` 次（{ids_preview}）")
+
+    if failed_notes:
+        lines.extend(
+            [
+                "",
+                "> **⚠️ 失败用例已从主指标剔除**：任一变体在任一重复中失败的用例，会从所有变体的第 1、3 节指标中一并剔除；"
+                + "；".join(failed_notes)
+                + "。本节的含失败召回与花费仍计入这些运行。",
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "## 3. 观测指标（§13.2 只观测、不设目标；与第 1 节同一用例口径）",
+            "",
+            "| 后端变体 | 主指标用例 / 总运行 | Known TP / FN | 额外告警 | 待裁决 | 折叠 / T4 降级 | Prefix 缓存命中率 | 验证驳回 / 不确定率 | 审计池 |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ]
+    )
     for v in variants:
         s = stats[v]
         valid_cnt = s.get("valid_cases_total", len(dataset) * repeats)
@@ -860,19 +974,7 @@ def render_s0_report_markdown(
             f"| {s['adj_pending_total']} | {s['folded_total']} / {s.get('t4_downgraded_total', 0)} "
             f"| {s.get('prefix_cache_hit_rate_mean', 0.0)*100:.1f}% "
             f"| {s.get('verifier_refutation_rate_mean', 0.0)*100:.1f}% / {s.get('verifier_uncertain_rate_mean', 0.0)*100:.1f}% "
-            f"| {s.get('audit_pool_total', 0)} "
-            f"| {s['case_errors_total']} / {s['review_errors_total']} / {s.get('verifier_errors_total', 0)} |"
-        )
-        if s.get("failed_cases_total", 0) > 0:
-            ids_preview = ", ".join(f"`{cid}`" for cid in (s.get("failed_case_ids") or [])[:10])
-            failed_notes.append(f"`{v}` 剔除 `{s['failed_cases_total']}` 条失败用例（{ids_preview}）")
-
-    if failed_notes:
-        lines.extend(
-            [
-                "",
-                "> **⚠️ 失败用例已从主指标剔除**：" + "；".join(failed_notes) + "。",
-            ]
+            f"| {s.get('audit_pool_total', 0)} |"
         )
 
     lines.extend(
@@ -1017,6 +1119,7 @@ async def run_real_pr_eval(
                             failure_reasons = _run_failure_reasons(meta)
                             is_failed = bool(failure_reasons)
                             if meta.get("error"):
+                                # 配对主指标会剔除该用例；“含失败用例”口径下崩溃即视为全部漏报
                                 score = {
                                     "case_id": case["id"],
                                     "repo": case["repo"],
@@ -1024,7 +1127,7 @@ async def run_real_pr_eval(
                                     "expected_bugs": len(case.get("expected_bugs") or []),
                                     "total_findings": 0,
                                     "tp_known": 0,
-                                    "fn_known": 0,
+                                    "fn_known": len(case.get("expected_bugs") or []),
                                     "extra_unmatched": 0,
                                     "clean_pr_flagged": 0,
                                     "adj_tp_known_override": 0,
@@ -1087,10 +1190,12 @@ async def run_real_pr_eval(
                     )
                 all_repeat_runs.append(per_variant)
 
+    paired_case_ids = compute_paired_case_ids(all_repeat_runs, selected)
     per_rep_summaries = [
-        {v: aggregate_single_repeat(v, rep[v]) for v in selected} for rep in all_repeat_runs
+        {v: aggregate_single_repeat(v, rep[v], paired_case_ids=paired_case_ids) for v in selected}
+        for rep in all_repeat_runs
     ]
-    stats = aggregate_repeats(selected, per_rep_summaries)
+    stats = aggregate_repeats(selected, per_rep_summaries, paired_case_ids=paired_case_ids)
     code_sha = _current_code_sha()
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1104,6 +1209,7 @@ async def run_real_pr_eval(
         is_mock_pipeline_test=is_mock,
         model_info=model_info,
         code_sha=code_sha,
+        paired_case_ids=paired_case_ids,
     )
     results_payload = {
         "test_tier": "pipeline_mock_only" if is_mock else "offline_real_eval",
@@ -1114,6 +1220,7 @@ async def run_real_pr_eval(
         "model_info": model_info,
         "variants": selected,
         "repeats": repeats,
+        "paired_case_ids": sorted(paired_case_ids),
         "stats": stats,
         "per_repeat": per_rep_summaries,
         "runs": all_repeat_runs,
@@ -1146,6 +1253,8 @@ async def apply_adjudications_offline(
 
     variants: list[str] = saved["variants"]
     per_rep_summaries: list[dict[str, dict[str, Any]]] = []
+    # 失败判定不依赖裁决结果，直接按保存的运行重算配对用例集
+    paired_case_ids = compute_paired_case_ids(saved["runs"], variants)
 
     for rep in saved["runs"]:
         rep_summary: dict[str, dict[str, Any]] = {}
@@ -1159,10 +1268,10 @@ async def apply_adjudications_offline(
                 case = by_id[cid]
                 new_score, _ = await score_real_pr_case(v, case, run["findings"], adjudications=adjudications)
                 updated_runs.append({**run, "score": new_score})
-            rep_summary[v] = aggregate_single_repeat(v, updated_runs)
+            rep_summary[v] = aggregate_single_repeat(v, updated_runs, paired_case_ids=paired_case_ids)
         per_rep_summaries.append(rep_summary)
 
-    stats = aggregate_repeats(variants, per_rep_summaries)
+    stats = aggregate_repeats(variants, per_rep_summaries, paired_case_ids=paired_case_ids)
     md = render_s0_report_markdown(
         dataset_path=dataset_path,
         dataset_sha=saved.get("dataset_sha256", compute_sha256(dataset_path)),
@@ -1173,6 +1282,7 @@ async def apply_adjudications_offline(
         is_mock_pipeline_test=(saved.get("test_tier") == "pipeline_mock_only"),
         model_info=saved.get("model_info", {}),
         code_sha=saved.get("code_sha", "unknown"),
+        paired_case_ids=paired_case_ids,
     )
     out_md_path.write_text(md, encoding="utf-8")
     return stats

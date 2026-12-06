@@ -32,6 +32,7 @@ from code_review_agent.eval.real_pr_schema import (
     RealPRCase,
     RepoTarget,
     compute_sha256,
+    repo_slug_tokens,
     validate_real_pr_dataset,
     write_dataset_lock,
 )
@@ -176,9 +177,7 @@ def extract_keywords(
     cleaned = DIFF_HEADER_RE.sub(" ", cleaned)
 
     excluded: set[str] = set(STOPWORDS)
-    if repo_slug:
-        for tok in re.findall(r"[a-z0-9_]+", repo_slug.lower().replace("-", "_").replace("/", "_")):
-            excluded.add(tok)
+    excluded |= repo_slug_tokens(repo_slug)
     for fp in file_paths:
         norm = str(fp).replace("\\", "/").lower()
         for part in norm.split("/"):

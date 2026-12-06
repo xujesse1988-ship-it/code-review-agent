@@ -29,6 +29,7 @@ from code_review_agent.eval.real_pr_runner import (
     score_real_pr_case,
 )
 from code_review_agent.eval.real_pr_schema import (
+    repo_slug_tokens,
     validate_real_pr_dataset,
     verify_dataset_lock,
     write_dataset_lock,
@@ -555,6 +556,120 @@ class TestRealPREval(unittest.TestCase):
             self.assertAlmostEqual(st["known_bug_recall_mean"], 1.0)
             report_md = (out_dir / "s0_report.md").read_text(encoding="utf-8")
             self.assertIn("失败用例已从主指标剔除", report_md)
+
+    def test_repo_slug_tokens_filtered_even_when_absent_from_file_path(self) -> None:
+        # 仓库名不出现在文件路径中时，也必须按 `-` `/` `_` 切开后剔除（此前整串被当成一个词元）
+        self.assertTrue({"aio", "libs", "aiohttp", "aio_libs"} <= repo_slug_tokens("aio-libs/aiohttp"))
+        self.assertTrue({"aio", "libs", "aiohttp"} <= repo_slug_tokens("aio-libs__aiohttp"))
+        self.assertTrue({"pydantic", "pydantic_ai"} <= repo_slug_tokens("pydantic/pydantic-ai"))
+
+        bug = {
+            "bug_id": "aio-libs__aiohttp__bug__pr1__abcdef12__gt1",
+            "files": ["src/client.py"],
+            "keywords": ["aiohttp", "aio", "libs", "aio_libs", "frame"],
+        }
+        self.assertEqual(_effective_bug_keywords(bug, repo="aio-libs/aiohttp"), ["frame"])
+        # 未传 repo 时从 bug_id 回推仓库名
+        self.assertEqual(_effective_bug_keywords(bug), ["frame"])
+
+        extracted = extract_keywords(
+            "Fix frame decoding in aiohttp aio libs aio_libs", repo_slug="aio-libs/aiohttp", file_paths=["src/client.py"]
+        )
+        for noise in ("aiohttp", "aio", "libs", "aio_libs"):
+            self.assertNotIn(noise, extracted)
+        self.assertIn("frame", extracted)
+
+    def test_paired_comparison_uses_same_case_set_across_variants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fixture = _build_realistic_repo(tmp_path)
+            cases = [
+                c.to_dict()
+                for c in collect_from_local_repo(
+                    fixture["repo"],
+                    "demo/sample",
+                    since="2026-06-01",
+                    intro_since="2026-06-01",
+                    max_bugs=10,
+                    max_clean=10,
+                    seed=7,
+                )
+            ]
+            ds_path = tmp_path / "dev.json"
+            ds_path.write_text(json.dumps(cases, ensure_ascii=False, indent=2), encoding="utf-8")
+            id_by_sha = {c["head_sha"]: c["id"] for c in cases}
+
+            clean_shas = sorted(fixture["clean_shas"])
+            flagged_clean_sha, quiet_clean_sha = clean_shas[0], clean_shas[1]
+            bug_a_hit = [{"file": "pkg/client.py", "line": 9, "claim": "socket.connect in fetch lacks settimeout and close"}]
+
+            async def _variant_a(wt, case, hub, settings, tracer, registry, kb):
+                sha = case["head_sha"]
+                if sha == fixture["bug_b_sha"]:
+                    raise RuntimeError("variant A crashes on bug B")
+                if sha == fixture["bug_a_sha"]:
+                    return bug_a_hit, {"review_errors": []}
+                if sha == flagged_clean_sha:
+                    return [{"file": "pkg/metrics.py", "line": 5, "claim": "false positive"}], {"review_errors": []}
+                return [], {"review_errors": []}
+
+            async def _variant_b(wt, case, hub, settings, tracer, registry, kb):
+                if case["head_sha"] == flagged_clean_sha:
+                    return [], {"review_errors": ["reviewer:security failed"], "failed_concerns": ["security"]}
+                return [], {"review_errors": []}
+
+            register_backend("test_paired_a", _variant_a)
+            register_backend("test_paired_b", _variant_b)
+            out_dir = tmp_path / "paired_out"
+            payload = asyncio.run(
+                run_real_pr_eval(
+                    dataset_path=ds_path,
+                    repo_overrides={"demo/sample": fixture["repo"]},
+                    variants=["test_paired_a", "test_paired_b"],
+                    repeats=1,
+                    force_mock=True,
+                    out_dir=out_dir,
+                )
+            )
+
+            # A 在 bug B 崩溃、B 在 flagged clean 上失败 -> 两个变体都只在 {bug A, quiet clean} 上比较
+            expected_paired = {id_by_sha[fixture["bug_a_sha"]], id_by_sha[quiet_clean_sha]}
+            self.assertEqual(set(payload["paired_case_ids"]), expected_paired)
+
+            st_a = payload["stats"]["test_paired_a"]
+            st_b = payload["stats"]["test_paired_b"]
+            for st in (st_a, st_b):
+                self.assertEqual(st["paired_case_count"], 2)
+                self.assertEqual(st["valid_cases_total"], 2)
+                self.assertEqual(st["total_cases_total"], 4)
+                self.assertEqual(st["failed_cases_total"], 1)
+                self.assertAlmostEqual(st["failure_rate_mean"], 0.25)
+
+            # 配对口径：A 自身成功的 flagged clean 也被剔除，FPR 为 0 而不是按 A 自己的 3 条成功用例算出的 0.5
+            self.assertEqual(st_a["own_valid_cases_total"], 3)
+            self.assertAlmostEqual(st_a["known_bug_recall_mean"], 1.0)
+            self.assertAlmostEqual(st_a["clean_pr_fpr_mean"], 0.0)
+            self.assertAlmostEqual(st_b["known_bug_recall_mean"], 0.0)
+
+            # 含失败用例口径：A 崩溃的 bug B 计为漏报 -> 1/2；B 在两个 bug 上都没命中 -> 0
+            self.assertAlmostEqual(st_a["known_bug_recall_all_runs_mean"], 0.5)
+            self.assertAlmostEqual(st_b["known_bug_recall_all_runs_mean"], 0.0)
+
+            report_md = (out_dir / "s0_report.md").read_text(encoding="utf-8")
+            self.assertIn("主指标为配对口径", report_md)
+            self.assertIn("运行可靠性", report_md)
+
+            # 离线回填裁决时沿用同一配对口径
+            stats_offline = asyncio.run(
+                apply_adjudications_offline(
+                    out_dir / "s0_results.json",
+                    ds_path,
+                    tmp_path / "no_adjudications.json",
+                    tmp_path / "offline.md",
+                )
+            )
+            self.assertEqual(stats_offline["test_paired_a"]["valid_cases_total"], 2)
+            self.assertAlmostEqual(stats_offline["test_paired_a"]["clean_pr_fpr_mean"], 0.0)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -137,6 +138,23 @@ class RealPRCase:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def repo_slug_tokens(slug: str) -> set[str]:
+    """
+    把仓库标识拆成关键词过滤用的词元，兼容 `owner/repo` 与用例 id 里的 `owner__repo` 两种写法。
+
+    每段保留原样、`-`→`_` 变体，以及按非字母数字（含 `_`）切出的子词，
+    例如 `aio-libs/aiohttp` → {aio-libs, aio_libs, aio, libs, aiohttp}。
+    """
+    tokens: set[str] = set()
+    for seg in re.split(r"/+|__", str(slug or "").strip().lower()):
+        if not seg:
+            continue
+        tokens.add(seg)
+        tokens.add(seg.replace("-", "_"))
+        tokens.update(part for part in re.split(r"[^a-z0-9]+", seg) if part)
+    return tokens
 
 
 def compute_sha256(path: Path) -> str:
