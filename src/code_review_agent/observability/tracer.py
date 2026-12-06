@@ -97,6 +97,7 @@ class SpanRecord:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    cached_prompt_tokens: int = 0
     estimated_cost_usd: float = 0.0
 
 
@@ -147,6 +148,19 @@ class ReviewTracer:
         self.escaped_revert: bool = False
         self.adaptive_routing_adjustments: list[str] = []
 
+        # v0.5 S0 观测指标（ARCHITECTURE.md §13.2：覆盖率、T4 降级、验证者驳回率与抽样审计池）
+        self.v05_reviewed_files: list[str] = []
+        self.v05_unreviewed_files: list[dict[str, str]] = []
+        self.v05_concerns_run: list[str] = []
+        self.v05_t4_downgraded_count: int = 0
+        self.v05_t4_missing_evidence_count: int = 0
+        self.v05_t4_missing_trigger_count: int = 0
+        self.v05_verifier_total: int = 0
+        self.v05_verifier_confirmed: int = 0
+        self.v05_verifier_refuted: int = 0
+        self.v05_verifier_uncertain: int = 0
+        self.v05_rejected_audit_pool: list[dict[str, Any]] = []
+
         self._langfuse_client = self._init_langfuse()
         self._langfuse_trace = None
         if self._langfuse_client is not None:
@@ -188,10 +202,12 @@ class ReviewTracer:
         metadata: dict[str, Any] | None = None,
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
+        cached_prompt_tokens: int = 0,
     ) -> SpanRecord:
         end_ts = time.perf_counter()
         duration_ms = round((end_ts - start_ts) * 1000, 2)
         total_tokens = prompt_tokens + completion_tokens
+        cached_tok = max(0, min(prompt_tokens, int(cached_prompt_tokens or 0)))
         meta = metadata or {}
         model_name = meta.get("model")
         span_cost = (
@@ -210,6 +226,7 @@ class ReviewTracer:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
+            cached_prompt_tokens=cached_tok,
             estimated_cost_usd=span_cost,
         )
         self.spans.append(rec)
@@ -341,6 +358,96 @@ class ReviewTracer:
             if adj and adj not in self.adaptive_routing_adjustments:
                 self.adaptive_routing_adjustments.append(str(adj))
 
+    def record_v05_coverage(
+        self,
+        *,
+        reviewed_files: list[str] | tuple[str, ...],
+        unreviewed_files: list[dict[str, str]] | tuple[dict[str, str], ...],
+        concerns_run: list[str] | tuple[str, ...] = (),
+    ) -> None:
+        self.v05_reviewed_files = list(reviewed_files)
+        self.v05_unreviewed_files = [dict(x) for x in unreviewed_files]
+        self.v05_concerns_run = list(concerns_run)
+
+    def record_v05_t4_downgrade(
+        self,
+        candidate: dict[str, Any],
+        reason: str,
+    ) -> None:
+        self.v05_t4_downgraded_count += 1
+        if "evidence" in reason:
+            self.v05_t4_missing_evidence_count += 1
+        if "trigger_scenario" in reason:
+            self.v05_t4_missing_trigger_count += 1
+        self.v05_rejected_audit_pool.append(
+            {
+                "audit_reason": f"t4_downgrade:{reason}",
+                "run_local_id": candidate.get("run_local_id", ""),
+                "concern": candidate.get("concern", ""),
+                "file": candidate.get("file", ""),
+                "line_range": candidate.get("line_range", []),
+                "symbol": candidate.get("symbol", ""),
+                "claim": candidate.get("claim", ""),
+                "trigger_scenario": candidate.get("trigger_scenario", ""),
+                "evidence": candidate.get("evidence", []),
+                "severity": candidate.get("severity", ""),
+            }
+        )
+
+    def record_v05_verification(
+        self,
+        candidate: dict[str, Any],
+        verdict: str,
+        rationale: str = "",
+    ) -> None:
+        self.v05_verifier_total += 1
+        norm = str(verdict or "uncertain").strip().lower()
+        if norm == "confirmed":
+            self.v05_verifier_confirmed += 1
+        elif norm == "refuted":
+            self.v05_verifier_refuted += 1
+            self.v05_rejected_audit_pool.append(
+                {
+                    "audit_reason": "verifier_refuted",
+                    "run_local_id": candidate.get("run_local_id", ""),
+                    "concern": candidate.get("concern", ""),
+                    "file": candidate.get("file", ""),
+                    "line_range": candidate.get("line_range", []),
+                    "symbol": candidate.get("symbol", ""),
+                    "claim": candidate.get("claim", ""),
+                    "trigger_scenario": candidate.get("trigger_scenario", ""),
+                    "evidence": candidate.get("evidence", []),
+                    "severity": candidate.get("severity", ""),
+                    "verifier_rationale": rationale,
+                }
+            )
+        else:
+            self.v05_verifier_uncertain += 1
+
+    @property
+    def v05_coverage_ratio(self) -> float:
+        total = len(self.v05_reviewed_files) + len(self.v05_unreviewed_files)
+        if total <= 0:
+            return 1.0
+        return round(len(self.v05_reviewed_files) / total, 4)
+
+    @property
+    def v05_verifier_refutation_rate(self) -> float:
+        if self.v05_verifier_total <= 0:
+            return 0.0
+        return round(self.v05_verifier_refuted / self.v05_verifier_total, 4)
+
+    @property
+    def cached_prompt_tokens(self) -> int:
+        return sum(s.cached_prompt_tokens for s in self.spans if s.kind in ("llm", "critic"))
+
+    @property
+    def prefix_cache_hit_rate(self) -> float:
+        prompt_total = sum(s.prompt_tokens for s in self.spans if s.kind in ("llm", "critic"))
+        if prompt_total <= 0:
+            return 0.0
+        return round(self.cached_prompt_tokens / prompt_total, 4)
+
     @property
     def finding_acceptance_rate(self) -> float:
         """Phase 4.3 业务护栏：告警被代码提交实际修复的比例。"""
@@ -444,6 +551,8 @@ class ReviewTracer:
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
+            "cached_prompt_tokens": self.cached_prompt_tokens,
+            "prefix_cache_hit_rate": self.prefix_cache_hit_rate,
             "estimated_cost_usd": round(total_cost, 6),
             "cost_by_model": cost_by_model,
             "parse_errors": self.parse_errors,
@@ -479,6 +588,19 @@ class ReviewTracer:
             "fp_dismiss_rate": self.fp_dismiss_rate,
             "auto_resolved_rate": self.auto_resolved_rate,
             "escaped_revert_rate": self.escaped_revert_rate,
+            "v05_coverage_ratio": self.v05_coverage_ratio,
+            "v05_reviewed_files_count": len(self.v05_reviewed_files),
+            "v05_unreviewed_files_count": len(self.v05_unreviewed_files),
+            "v05_concerns_run": list(self.v05_concerns_run),
+            "v05_t4_downgraded_count": self.v05_t4_downgraded_count,
+            "v05_t4_missing_evidence_count": self.v05_t4_missing_evidence_count,
+            "v05_t4_missing_trigger_count": self.v05_t4_missing_trigger_count,
+            "v05_verifier_total": self.v05_verifier_total,
+            "v05_verifier_confirmed": self.v05_verifier_confirmed,
+            "v05_verifier_refuted": self.v05_verifier_refuted,
+            "v05_verifier_uncertain": self.v05_verifier_uncertain,
+            "v05_verifier_refutation_rate": self.v05_verifier_refutation_rate,
+            "v05_rejected_audit_pool_count": len(self.v05_rejected_audit_pool),
         }
 
     def save(self, output_path: Path) -> Path:
@@ -491,6 +613,7 @@ class ReviewTracer:
                 **self.metadata,
             },
             "fallback_events": self.fallback_events,
+            "v05_rejected_audit_pool": self.v05_rejected_audit_pool,
             "spans": [asdict(s) for s in self.spans],
         }
         output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

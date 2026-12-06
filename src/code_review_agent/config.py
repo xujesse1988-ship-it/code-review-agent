@@ -108,6 +108,16 @@ class Settings:
     tie_breaker: RoleModelSpec = RoleModelSpec()
     incremental_recheck: RoleModelSpec = RoleModelSpec()
 
+    # v0.5 三角色配置（ARCHITECTURE.md §4.3：reviewer / verifier / light）与 S0 评测旋钮
+    v05_reviewer: RoleModelSpec = RoleModelSpec()
+    v05_verifier: RoleModelSpec = RoleModelSpec()
+    v05_light: RoleModelSpec = RoleModelSpec()
+    v05_heterogeneous_verifier: bool = False
+    v05_reviewer_mode: str = "concerns"  # "concerns" | "generalist"
+    v05_max_context_chars: int = 80000
+    v05_warmup_prefix_cache: bool = True
+    v05_max_comments: int = 8
+
     skills_dir: Path = PROJECT_ROOT / "skills"
     kb_dir: Path = PROJECT_ROOT / "knowledge_base"
     traces_dir: Path = PROJECT_ROOT / "traces"
@@ -124,6 +134,9 @@ class Settings:
                 self.critic_secondary,
                 self.tie_breaker,
                 self.incremental_recheck,
+                self.v05_reviewer,
+                self.v05_verifier,
+                self.v05_light,
             )
         )
         return not bool(self.openai_api_key or any_role_key)
@@ -210,4 +223,12 @@ def load_settings() -> Settings:
         critic_secondary=_load_role_spec("CRITIC_SECONDARY"),
         tie_breaker=_load_role_spec("TIE_BREAKER"),
         incremental_recheck=_load_role_spec("INCREMENTAL_RECHECK"),
+        v05_reviewer=_load_role_spec("V05_REVIEWER"),
+        v05_verifier=_load_role_spec("V05_VERIFIER"),
+        v05_light=_load_role_spec("V05_LIGHT"),
+        v05_heterogeneous_verifier=_parse_bool(os.environ.get("V05_HETEROGENEOUS_VERIFIER"), default=False),
+        v05_reviewer_mode=(os.environ.get("V05_REVIEWER_MODE") or "concerns").strip().lower(),
+        v05_max_context_chars=max(12000, int(os.environ.get("V05_MAX_CONTEXT_CHARS", "80000"))),
+        v05_warmup_prefix_cache=_parse_bool(os.environ.get("V05_WARMUP_PREFIX_CACHE"), default=True),
+        v05_max_comments=max(1, int(os.environ.get("V05_MAX_COMMENTS", "8"))),
     )

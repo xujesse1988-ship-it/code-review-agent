@@ -28,6 +28,7 @@ from openai import AsyncOpenAI
 
 from code_review_agent.agent.graph import _parse_json_object, build_review_graph
 from code_review_agent.agent.mcp_bridge import MCPToolHub
+from code_review_agent.agent.v05.pipeline import run_v05_review
 from code_review_agent.config import PROJECT_ROOT, Settings, load_settings
 from code_review_agent.eval.real_pr_schema import (
     DEFAULT_DEV_DATASET,
@@ -39,7 +40,7 @@ from code_review_agent.eval.real_pr_schema import (
     verify_dataset_lock,
 )
 from code_review_agent.eval.runner import _variant_settings
-from code_review_agent.llm.router import ModelRouter
+from code_review_agent.llm.router import ModelRouter, V05ModelRouter
 from code_review_agent.observability.tracer import ReviewTracer
 from code_review_agent.rag.knowledge_base import HybridKnowledgeBase
 from code_review_agent.skills.loader import SkillRegistry
@@ -147,6 +148,72 @@ for _alias, _v04 in (
     ("v04_full", "hybrid_full"),
 ):
     register_backend(_alias, _make_v04_backend(_v04))
+
+
+def _make_v05_backend(
+    *,
+    reviewer_mode: str,
+    heterogeneous_verifier: bool,
+    warmup_prefix_cache: bool = True,
+) -> BackendFn:
+    async def _run(
+        worktree: Path,
+        case: dict[str, Any],
+        hub: MCPToolHub,
+        settings: Settings,
+        tracer: ReviewTracer,
+        registry: SkillRegistry,
+        _kb: HybridKnowledgeBase,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        result = await run_v05_review(
+            repo_path=str(worktree.resolve()),
+            base_ref=case["base_sha"],
+            head_ref=case["head_sha"],
+            hub=hub,
+            settings=settings,
+            skill_registry=registry,
+            tracer=tracer,
+            pr_title=str(case.get("pr_title") or ""),
+            pr_body=str(case.get("pr_body") or ""),
+            reviewer_mode=reviewer_mode,
+            heterogeneous_verifier=heterogeneous_verifier,
+            warmup_prefix_cache=warmup_prefix_cache,
+        )
+        rr = result.run_record
+        meta = {
+            "architecture": "v0.5",
+            "reviewer_mode": reviewer_mode,
+            "heterogeneous_verifier": rr.get("heterogeneous_verifier", heterogeneous_verifier),
+            "warmup_prefix_cache": warmup_prefix_cache,
+            "models": rr.get("models", {}),
+            "folded_count": len(result.folded_findings),
+            "dropped_count": len(result.refuted_findings),
+            "uncertain_or_t4_count": sum(
+                1
+                for f in result.folded_findings
+                if str(f.get("evidence_tier") or f.get("tier") or "").upper() == "T4"
+            ),
+            "t4_downgraded_count": int(rr.get("t4_downgraded_count") or 0),
+            "dedup_merged_count": int(rr.get("dedup_merged_count") or 0),
+            "verifier_stats": rr.get("verifier_stats") or {},
+            "prefix_cache": rr.get("prefix_cache") or {},
+            "review_errors": rr.get("review_errors") or [],
+            "coverage": rr.get("coverage") or {},
+            "rejected_audit_pool": rr.get("rejected_audit_pool") or [],
+        }
+        return result.published_findings, meta
+
+    return _run
+
+
+for _v05_name, _v05_cfg in (
+    ("v05_concerns_same", {"reviewer_mode": "concerns", "heterogeneous_verifier": False, "warmup_prefix_cache": True}),
+    ("v05_concerns_same_nowarmup", {"reviewer_mode": "concerns", "heterogeneous_verifier": False, "warmup_prefix_cache": False}),
+    ("v05_concerns_hetero", {"reviewer_mode": "concerns", "heterogeneous_verifier": True, "warmup_prefix_cache": True}),
+    ("v05_generalist_same", {"reviewer_mode": "generalist", "heterogeneous_verifier": False, "warmup_prefix_cache": False}),
+    ("v05_generalist_hetero", {"reviewer_mode": "generalist", "heterogeneous_verifier": True, "warmup_prefix_cache": False}),
+):
+    register_backend(_v05_name, _make_v05_backend(**_v05_cfg))
 
 
 def _resolve_repo_path(case: dict[str, Any], repos_dir: Path, repo_overrides: dict[str, Path]) -> Path:
@@ -446,6 +513,10 @@ def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[st
     latencies = [float(r["trace"].get("total_duration_ms", 0.0)) for r in runs]
     tokens = [int(r["trace"].get("total_tokens", 0)) for r in runs]
     costs = [float(r["trace"].get("estimated_cost_usd", 0.0)) for r in runs]
+    prompt_tok_sum = sum(int(r["trace"].get("prompt_tokens", 0)) for r in runs)
+    cached_tok_sum = sum(int(r["trace"].get("cached_prompt_tokens", 0)) for r in runs)
+    v_total = sum(int((r.get("meta", {}).get("verifier_stats") or {}).get("total", 0)) for r in runs)
+    v_refuted = sum(int((r.get("meta", {}).get("verifier_stats") or {}).get("refuted", 0)) for r in runs)
 
     return {
         "variant": variant,
@@ -469,6 +540,10 @@ def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[st
         "avg_cost_usd_per_pr": round(sum(costs) / n_cases, 5),
         "p50_latency_ms": round(_percentile(latencies, 0.50), 1),
         "p95_latency_ms": round(_percentile(latencies, 0.95), 1),
+        "prefix_cache_hit_rate": round(cached_tok_sum / prompt_tok_sum, 4) if prompt_tok_sum > 0 else 0.0,
+        "verifier_refutation_rate": round(v_refuted / v_total, 4) if v_total > 0 else 0.0,
+        "t4_downgraded_total": sum(int(r.get("meta", {}).get("t4_downgraded_count") or 0) for r in runs),
+        "audit_pool_total": sum(len(r.get("meta", {}).get("rejected_audit_pool") or []) for r in runs),
         "case_errors": sum(1 for r in runs if r.get("meta", {}).get("error")),
         "review_errors": sum(len(r.get("meta", {}).get("review_errors") or []) for r in runs),
         "folded_total": sum(int(r.get("meta", {}).get("folded_count") or 0) for r in runs),
@@ -490,6 +565,8 @@ def aggregate_repeats(
         "avg_cost_usd_per_pr",
         "p50_latency_ms",
         "p95_latency_ms",
+        "prefix_cache_hit_rate",
+        "verifier_refutation_rate",
     )
     for v in variants:
         reps = [rep[v] for rep in per_rep_summaries]
@@ -518,6 +595,8 @@ def aggregate_repeats(
         entry["review_errors_total"] = sum(r["review_errors"] for r in reps)
         entry["folded_total"] = sum(r["folded_total"] for r in reps)
         entry["uncertain_or_t4_total"] = sum(r["uncertain_or_t4_total"] for r in reps)
+        entry["t4_downgraded_total"] = sum(r.get("t4_downgraded_total", 0) for r in reps)
+        entry["audit_pool_total"] = sum(r.get("audit_pool_total", 0) for r in reps)
         stats[v] = entry
     return stats
 
@@ -603,16 +682,19 @@ def render_s0_report_markdown(
             "",
             "## 2. 观测指标（§13.2 只观测、不设目标）",
             "",
-            "| 后端变体 | Known TP / FN | 未命中已知标签额外告警 | 待人工裁决数 | 折叠数 | 不确定/T4 数 | Case 异常 | Review 错误 |",
-            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            "| 后端变体 | Known TP / FN | 额外告警 | 待裁决 | 折叠 / T4 降级 | Prefix 缓存命中率 | 验证驳回率 | 审计池 | Case/Review 异常 |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
     )
     for v in variants:
         s = stats[v]
         lines.append(
             f"| `{v}` | {s['tp_known_total']} / {s['fn_known_total']} | {s['extra_unmatched_total']} "
-            f"| {s['adj_pending_total']} | {s['folded_total']} | {s['uncertain_or_t4_total']} "
-            f"| {s['case_errors_total']} | {s['review_errors_total']} |"
+            f"| {s['adj_pending_total']} | {s['folded_total']} / {s.get('t4_downgraded_total', 0)} "
+            f"| {s.get('prefix_cache_hit_rate_mean', 0.0)*100:.1f}% "
+            f"| {s.get('verifier_refutation_rate_mean', 0.0)*100:.1f}% "
+            f"| {s.get('audit_pool_total', 0)} "
+            f"| {s['case_errors_total']} / {s['review_errors_total']} |"
         )
 
     lines.extend(
@@ -661,6 +743,8 @@ async def run_real_pr_eval(
     allow_unlocked: bool = False,
     adjudications_path: Path | None = None,
     out_dir: Path = DEFAULT_S0_RESULTS_DIR,
+    limit: int | None = None,
+    progress: bool = False,
 ) -> dict[str, Any]:
     verify_dataset_lock(dataset_path, allow_unlocked=allow_unlocked)
     dataset_sha = compute_sha256(dataset_path)
@@ -668,6 +752,8 @@ async def run_real_pr_eval(
     errors = validate_real_pr_dataset(dataset)
     if errors:
         raise SystemExit("[S0 Eval] 数据集校验失败:\n" + "\n".join(f"  - {e}" for e in errors[:20]))
+    if limit is not None and limit > 0:
+        dataset = dataset[:limit]
 
     selected = variants or ["v04_phase4"]
     unknown = [v for v in selected if v not in _BACKENDS]
@@ -685,13 +771,25 @@ async def run_real_pr_eval(
             critic_secondary=replace(settings.critic_secondary, api_key=None),
             tie_breaker=replace(settings.tie_breaker, api_key=None),
             incremental_recheck=replace(settings.incremental_recheck, api_key=None),
+            v05_reviewer=replace(settings.v05_reviewer, api_key=None),
+            v05_verifier=replace(settings.v05_verifier, api_key=None),
+            v05_light=replace(settings.v05_light, api_key=None),
         )
 
     is_mock = settings.use_mock
     registry = SkillRegistry(settings.skills_dir)
     kb = HybridKnowledgeBase(settings.kb_dir)
     probe_router = ModelRouter(settings)
-    model_info = {"mode": "mock_pipeline_test"} if is_mock else probe_router.role_summary()
+    if is_mock:
+        model_info: dict[str, Any] = {"mode": "mock_pipeline_test"}
+    else:
+        model_info = {}
+        if any(v.startswith("v04_") for v in selected):
+            model_info["v04"] = probe_router.role_summary()
+        if any(v.startswith("v05_") and "hetero" not in v for v in selected):
+            model_info["v05_same"] = V05ModelRouter(settings, heterogeneous_verifier=False).role_summary()
+        if any(v.startswith("v05_") and "hetero" in v for v in selected):
+            model_info["v05_hetero"] = V05ModelRouter(settings, heterogeneous_verifier=True).role_summary()
 
     judge_client: AsyncOpenAI | None = None
     judge_model = settings.fast_llm_model or settings.llm_model
@@ -710,6 +808,7 @@ async def run_real_pr_eval(
 
     all_repeat_runs: list[dict[str, list[dict[str, Any]]]] = []
     adjudication_items_by_id: dict[str, dict[str, Any]] = {}
+    audit_pool_items: list[dict[str, Any]] = []
 
     with tempfile.TemporaryDirectory(prefix="cra_s0_wt_") as wt_root_str:
         wt_root = Path(wt_root_str)
@@ -720,8 +819,11 @@ async def run_real_pr_eval(
                     hub._cache.clear()
                     backend = _BACKENDS[variant]
                     sem = asyncio.Semaphore(max(1, case_concurrency))
+                    completed = 0
+                    total_cases = len(dataset)
 
                     async def _run_case(case: dict[str, Any], idx: int) -> dict[str, Any]:
+                        nonlocal completed
                         async with sem:
                             tracer = ReviewTracer(trace_name=f"s0:{variant}:{case['id']}:r{rep_idx}")
                             repo_path = _resolve_repo_path(case, repos_dir, overrides)
@@ -744,9 +846,30 @@ async def run_real_pr_eval(
                             )
                             for item in extra_items:
                                 adjudication_items_by_id.setdefault(item["adjudication_id"], item)
+                            for ap in meta.get("rejected_audit_pool") or []:
+                                audit_pool_items.append(
+                                    {
+                                        "repeat": rep_idx,
+                                        "variant": variant,
+                                        "case_id": case["id"],
+                                        "repo": case["repo"],
+                                        "is_clean_pr": bool(case.get("is_clean_pr")),
+                                        **ap,
+                                    }
+                                )
+                            t_sum = tracer.summary()
+                            completed += 1
+                            if progress:
+                                print(
+                                    f"[S0 Eval] r{rep_idx + 1}/{repeats} {variant} "
+                                    f"[{completed}/{total_cases}] {case['id']} -> "
+                                    f"findings={len(findings)} tp={score['tp_known']}/{score['expected_bugs']} "
+                                    f"tok={t_sum['total_tokens']} ({t_sum['total_duration_ms']:.0f}ms)",
+                                    flush=True,
+                                )
                             return {
                                 "score": score,
-                                "trace": tracer.summary(),
+                                "trace": t_sum,
                                 "meta": meta,
                                 "findings": findings,
                             }
@@ -795,6 +918,9 @@ async def run_real_pr_eval(
         json.dumps({"items": adj_items}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     (out_dir / "adjudication_queue.md").write_text(render_adjudication_markdown(adj_items), encoding="utf-8")
+    (out_dir / "rejected_audit_pool.json").write_text(
+        json.dumps({"items": audit_pool_items}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     return results_payload
 
 
@@ -864,6 +990,8 @@ def main() -> None:
     parser.add_argument("--allow-unlocked", action="store_true")
     parser.add_argument("--adjudications", type=Path, default=None, help="已有的人工裁决 JSON 文件")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_S0_RESULTS_DIR)
+    parser.add_argument("--limit", type=int, default=None, help="仅运行前 N 条样本（用于快速冒烟，留出集评测请勿截断）")
+    parser.add_argument("--progress", action="store_true", help="逐条打印评测实时进度")
     parser.add_argument(
         "--apply-adjudications",
         nargs=2,
@@ -895,6 +1023,8 @@ def main() -> None:
             allow_unlocked=args.allow_unlocked,
             adjudications_path=args.adjudications,
             out_dir=args.out_dir,
+            limit=args.limit,
+            progress=args.progress,
         )
     )
     print((args.out_dir / "s0_report.md").read_text(encoding="utf-8"))

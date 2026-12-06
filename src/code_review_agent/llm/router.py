@@ -46,6 +46,12 @@ ROLES: tuple[str, ...] = (
     "incremental_recheck",
 )
 
+V05_ROLES: tuple[str, ...] = (
+    "reviewer",
+    "verifier",
+    "light",
+)
+
 ROLE_FALLBACK_ORDER: dict[str, tuple[str, ...]] = {
     "hunter_primary": ("hunter_secondary", "critic_primary", "tie_breaker"),
     "hunter_secondary": ("hunter_primary", "critic_primary"),
@@ -85,6 +91,7 @@ class ChatCallResult:
     response: Any
     prompt_tokens: int
     completion_tokens: int
+    cached_prompt_tokens: int = 0
     degraded_from: str | None = None
 
 
@@ -172,6 +179,35 @@ def _extract_usage(resp: Any) -> tuple[int, int]:
         int(getattr(usage, "prompt_tokens", 0) or 0),
         int(getattr(usage, "completion_tokens", 0) or 0),
     )
+
+
+def _extract_cached_prompt_tokens(resp: Any) -> int:
+    """兼容 OpenAI / Kimi / DeepSeek 多种 Prefix Caching usage 字段提取命中 token 数。"""
+    usage = getattr(resp, "usage", None)
+    if usage is None:
+        return 0
+    # 1. OpenAI / Kimi / Moonshot: usage.prompt_tokens_details.cached_tokens
+    details = getattr(usage, "prompt_tokens_details", None)
+    if details is not None:
+        val = (
+            details.get("cached_tokens")
+            if isinstance(details, dict)
+            else getattr(details, "cached_tokens", None)
+        )
+        if val:
+            return max(0, int(val))
+    # 2. DeepSeek: usage.prompt_cache_hit_tokens
+    ds_hit = getattr(usage, "prompt_cache_hit_tokens", None)
+    if ds_hit:
+        return max(0, int(ds_hit))
+    # 3. 通用/extra 字典字段
+    extra = getattr(usage, "model_extra", None)
+    if isinstance(extra, dict):
+        for k in ("prompt_cache_hit_tokens", "cached_tokens"):
+            if extra.get(k):
+                return max(0, int(extra[k]))
+    generic = getattr(usage, "cached_tokens", None)
+    return max(0, int(generic)) if generic else 0
 
 
 def _is_retryable_provider_error(exc: BaseException) -> bool:
@@ -600,6 +636,7 @@ class ModelRouter:
                 continue
 
             p_tok, c_tok = _extract_usage(resp)
+            cached_tok = _extract_cached_prompt_tokens(resp)
             degraded_from = primary_ep.model if idx > 0 else None
             if tracer:
                 meta = {
@@ -607,6 +644,7 @@ class ModelRouter:
                     "role": role,
                     "model": ep.model,
                     "provider": ep.provider,
+                    "cached_prompt_tokens": cached_tok,
                 }
                 if degraded_from:
                     meta["degraded_from"] = degraded_from
@@ -617,6 +655,7 @@ class ModelRouter:
                     meta,
                     prompt_tokens=p_tok,
                     completion_tokens=c_tok,
+                    cached_prompt_tokens=cached_tok,
                 )
             return ChatCallResult(
                 role=role,
@@ -625,6 +664,7 @@ class ModelRouter:
                 response=resp,
                 prompt_tokens=p_tok,
                 completion_tokens=c_tok,
+                cached_prompt_tokens=cached_tok,
                 degraded_from=degraded_from,
             )
 
@@ -740,3 +780,280 @@ class ModelRouter:
             if cand_role not in excluded and self.endpoints[cand_role].is_available:
                 return cand_role
         return "critic_primary"
+
+
+class V05ModelRouter:
+    """
+    v0.5 三角色模型路由（ARCHITECTURE.md §4.3 & ROADMAP.md §3.0 / §3.2）：
+    - 仅保留 3 个角色：`reviewer` / `verifier` / `light`；
+    - 移除所有自适应路由逻辑（D6 / §11.4）；
+    - 默认 `reviewer` 与 `verifier` 使用同一强模型（独立上下文），支持 `heterogeneous_verifier=True`
+      用于 D4 / §17 #1 消融对照；
+    - 单端点重试 1 次，不在 S0 消融期间静默跨家族降级（失败按 §9 显式标记未审查 / uncertain）。
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        heterogeneous_verifier: bool | None = None,
+        client_factory: Callable[[ModelEndpoint], Any] | None = None,
+        same_endpoint_retries: int = 1,
+        retry_backoff_seconds: float = 1.0,
+    ) -> None:
+        self.settings = settings
+        self.use_mock = settings.use_mock
+        self.heterogeneous_verifier = (
+            settings.v05_heterogeneous_verifier
+            if heterogeneous_verifier is None
+            else bool(heterogeneous_verifier)
+        )
+        self._client_factory = client_factory
+        self.same_endpoint_retries = max(0, same_endpoint_retries)
+        self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
+        self._clients: dict[tuple[str | None, str | None, float], Any] = {}
+        self.endpoints: dict[str, ModelEndpoint] = self._build_v05_endpoints(settings)
+
+    @staticmethod
+    def _spec_configured(spec: RoleModelSpec) -> bool:
+        return any((spec.model, spec.api_key, spec.base_url, spec.provider))
+
+    def _from_spec(
+        self,
+        role: str,
+        spec: RoleModelSpec,
+        default_model: str,
+        default_api_key: str | None,
+        default_base_url: str | None,
+        mock_provider: str,
+    ) -> ModelEndpoint:
+        if self.settings.use_mock:
+            return ModelEndpoint(
+                role=role,
+                model=spec.model or f"mock-v05-{role}",
+                provider=mock_provider,
+                api_key=None,
+                base_url=None,
+                timeout_seconds=self.settings.llm_timeout_seconds,
+            )
+        api_key = spec.api_key or default_api_key
+        base_url = spec.base_url or default_base_url
+        model = spec.model or default_model
+        provider = infer_provider_family(model, base_url, spec.provider)
+        return ModelEndpoint(
+            role=role,
+            model=model,
+            provider=provider,
+            api_key=api_key,
+            base_url=base_url,
+            timeout_seconds=self.settings.llm_timeout_seconds,
+        )
+
+    def _build_v05_endpoints(self, settings: Settings) -> dict[str, ModelEndpoint]:
+        # 1. 解析 reviewer（主力强模型）：优先显式 V05_REVIEWER_*；
+        #    否则在现行 .env 中按 S0 §3.0 默认优先选中 k3.1-pro（kimi），次选 hunter_primary / llm_model。
+        hp_ep = self._from_spec(
+            "reviewer",
+            settings.hunter_primary,
+            settings.llm_model,
+            settings.openai_api_key,
+            settings.openai_base_url,
+            mock_provider="mock_strong",
+        )
+        cp_ep = self._from_spec(
+            "verifier",
+            settings.critic_primary,
+            settings.fast_llm_model or settings.llm_model,
+            settings.openai_api_key,
+            settings.openai_base_url,
+            mock_provider="mock_strong_alt",
+        )
+
+        if self._spec_configured(settings.v05_reviewer):
+            reviewer_ep = self._from_spec(
+                "reviewer",
+                settings.v05_reviewer,
+                settings.llm_model,
+                settings.openai_api_key,
+                settings.openai_base_url,
+                mock_provider="mock_strong",
+            )
+            hetero_fallback = (
+                hp_ep
+                if (hp_ep.provider != reviewer_ep.provider or hp_ep.model != reviewer_ep.model) and hp_ep.is_available
+                else cp_ep
+            )
+        elif not settings.use_mock and cp_ep.is_available and (
+            cp_ep.provider == "kimi" or "k3.1" in cp_ep.model.lower()
+        ):
+            # 对齐 ROADMAP §3.0：S0 基准主力强模型为 k3.1-pro (kimi)，异构对照组为 deepseek-v4-pro
+            reviewer_ep = replace(cp_ep, role="reviewer")
+            hetero_fallback = replace(hp_ep, role="verifier")
+        else:
+            reviewer_ep = replace(hp_ep, role="reviewer")
+            hetero_fallback = replace(cp_ep, role="verifier")
+
+        # 2. 解析 verifier：默认与 reviewer 同一强模型（D4）；开启异构消融开关时切异构强模型
+        if not self.heterogeneous_verifier:
+            verifier_ep = replace(reviewer_ep, role="verifier")
+        elif self._spec_configured(settings.v05_verifier):
+            verifier_ep = self._from_spec(
+                "verifier",
+                settings.v05_verifier,
+                hetero_fallback.model,
+                hetero_fallback.api_key or settings.openai_api_key,
+                hetero_fallback.base_url or settings.openai_base_url,
+                mock_provider="mock_strong_alt",
+            )
+        else:
+            verifier_ep = replace(
+                hetero_fallback,
+                role="verifier",
+                provider="mock_strong_alt" if settings.use_mock else hetero_fallback.provider,
+                model="mock-v05-verifier-hetero" if settings.use_mock else hetero_fallback.model,
+            )
+
+        # 3. 解析 light（去重/摘要轻量任务，S0 默认 deepseek-flash）
+        light_default = settings.fast_llm_model or settings.llm_model
+        light_ep = self._from_spec(
+            "light",
+            settings.v05_light,
+            light_default,
+            settings.openai_api_key,
+            settings.openai_base_url,
+            mock_provider="mock_light",
+        )
+
+        return {
+            "reviewer": reviewer_ep,
+            "verifier": verifier_ep,
+            "light": light_ep,
+        }
+
+    @property
+    def is_heterogeneous(self) -> bool:
+        rv = self.endpoints["reviewer"]
+        vf = self.endpoints["verifier"]
+        return rv.provider != vf.provider or rv.model != vf.model
+
+    def get_endpoint(self, role: str) -> ModelEndpoint:
+        if role not in self.endpoints:
+            raise KeyError(f"v0.5 仅支持角色 {V05_ROLES}，收到: {role}")
+        return self.endpoints[role]
+
+    def role_summary(self) -> dict[str, str]:
+        return {
+            role: f"{ep.model} ({ep.provider})"
+            for role, ep in self.endpoints.items()
+        }
+
+    def _get_client(self, ep: ModelEndpoint) -> Any:
+        if self._client_factory is not None:
+            return self._client_factory(ep)
+        key = (ep.api_key, ep.base_url, ep.timeout_seconds)
+        if key not in self._clients:
+            self._clients[key] = AsyncOpenAI(
+                api_key=ep.api_key,
+                base_url=ep.base_url,
+                timeout=ep.timeout_seconds,
+            )
+        return self._clients[key]
+
+    async def chat(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
+        response_format: dict[str, Any] | None = None,
+        temperature: float = 0.0,
+        span_name: str | None = None,
+        span_kind: str = "llm",
+        span_meta: dict[str, Any] | None = None,
+        tracer: ReviewTracer | None = None,
+    ) -> ChatCallResult:
+        ep = self.get_endpoint(role)
+        if not ep.is_available and self._client_factory is None:
+            raise ModelRouterError(f"v0.5 角色 {role} ({ep.model}) 未配置可用 API Key")
+
+        client = self._get_client(ep)
+        last_exc: BaseException | None = None
+        attempts = 1 + self.same_endpoint_retries
+
+        for attempt in range(attempts):
+            if attempt > 0 and self.retry_backoff_seconds:
+                await asyncio.sleep(self.retry_backoff_seconds * attempt)
+
+            kwargs: dict[str, Any] = {
+                "model": ep.model,
+                "messages": messages,
+            }
+            if ep.model not in _NO_CUSTOM_TEMPERATURE_MODELS:
+                kwargs["temperature"] = temperature
+            if tools:
+                kwargs["tools"] = tools
+                if tool_choice is not None:
+                    kwargs["tool_choice"] = tool_choice
+            if response_format is not None and not tools and ep.model not in _NO_JSON_OBJECT_MODELS:
+                kwargs["response_format"] = response_format
+
+            t0 = time.perf_counter()
+            try:
+                while True:
+                    try:
+                        resp = await asyncio.wait_for(
+                            client.chat.completions.create(**kwargs),
+                            timeout=ep.timeout_seconds,
+                        )
+                        break
+                    except BadRequestError as exc:
+                        err_lower = str(exc).lower()
+                        if "temperature" in kwargs and "temperature" in err_lower:
+                            _NO_CUSTOM_TEMPERATURE_MODELS.add(ep.model)
+                            kwargs.pop("temperature", None)
+                            continue
+                        if "response_format" in kwargs:
+                            _NO_JSON_OBJECT_MODELS.add(ep.model)
+                            kwargs.pop("response_format", None)
+                            continue
+                        raise
+            except BaseException as exc:
+                last_exc = exc
+                if not _is_retryable_provider_error(exc) or attempt + 1 >= attempts:
+                    raise ModelRouterError(
+                        f"v0.5 角色 {role} ({ep.model}) 调用失败: {type(exc).__name__}: {exc}"
+                    ) from exc
+                continue
+
+            p_tok, c_tok = _extract_usage(resp)
+            cached_tok = _extract_cached_prompt_tokens(resp)
+            if tracer:
+                meta = {
+                    **(span_meta or {}),
+                    "architecture": "v0.5",
+                    "role": role,
+                    "model": ep.model,
+                    "provider": ep.provider,
+                    "cached_prompt_tokens": cached_tok,
+                }
+                tracer.record_span(
+                    span_name or f"v05:{role}:chat",
+                    span_kind,
+                    t0,
+                    meta,
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    cached_prompt_tokens=cached_tok,
+                )
+            return ChatCallResult(
+                role=role,
+                model=ep.model,
+                provider=ep.provider,
+                response=resp,
+                prompt_tokens=p_tok,
+                completion_tokens=c_tok,
+                cached_prompt_tokens=cached_tok,
+            )
+
+        raise ModelRouterError(f"v0.5 角色 {role} ({ep.model}) 重试耗尽: {last_exc}") from last_exc
