@@ -23,6 +23,7 @@ from code_review_agent.agent.v05 import (
 )
 from code_review_agent.config import RoleModelSpec, Settings
 from code_review_agent.eval.real_pr_runner import list_backends, run_real_pr_eval
+from code_review_agent.eval.real_pr_schema import validate_real_pr_dataset, verify_dataset_lock
 from code_review_agent.llm.router import (
     _NO_JSON_OBJECT_MODELS,
     V05_ROLES,
@@ -801,30 +802,92 @@ class TestV05Core(unittest.TestCase):
         ):
             self.assertIn(expected, backends)
 
-        dev_dataset = Path(__file__).resolve().parents[1] / "eval" / "real_prs" / "dev.json"
-        if not dev_dataset.is_file():
-            self.skipTest("dev.json 未就绪")
-
+        # 管线测试必须自包含：用本地临时 git 仓库构造数据集，不依赖已克隆的开源仓库缓存或网络。
         async def _run() -> None:
-            with tempfile.TemporaryDirectory() as out_str:
-                out_dir = Path(out_str)
+            with tempfile.TemporaryDirectory() as tmp_str:
+                tmp = Path(tmp_str)
+                repo, base_sha, head_sha = _init_sample_repo(tmp)
+                (repo / "pkg_b" / "helper.py").write_text(
+                    "def extra_helper(x: int) -> int:\n"
+                    "    return x + 2\n",
+                    encoding="utf-8",
+                )
+                _git(repo, "add", ".")
+                _git(repo, "commit", "-m", "clean follow-up")
+                clean_head_sha = _git(repo, "rev-parse", "HEAD")
+
+                cases = [
+                    {
+                        "id": "demo__sample__bug__1",
+                        "repo": "demo/sample",
+                        "base_sha": base_sha,
+                        "head_sha": head_sha,
+                        "intro_date": "2026-06-01T12:00:00Z",
+                        "is_clean_pr": False,
+                        "pr_title": "Add cache fast path to tenant check",
+                        "pr_body": "",
+                        "changed_py_files": ["pkg_a/auth.py", "pkg_b/helper.py"],
+                        "expected_bugs": [
+                            {
+                                "bug_id": "demo__sample__bug__1__gt1",
+                                "file": "pkg_a/auth.py",
+                                "files": ["pkg_a/auth.py"],
+                                "lines": [2, 3],
+                                "description": "use_cache 快路径跳过 tenant 校验",
+                                "keywords": ["use_cache", "tenant"],
+                            }
+                        ],
+                        "backtrack": {"method": "fixture"},
+                    },
+                    {
+                        "id": "demo__sample__clean__2",
+                        "repo": "demo/sample",
+                        "base_sha": head_sha,
+                        "head_sha": clean_head_sha,
+                        "intro_date": "2026-06-02T12:00:00Z",
+                        "is_clean_pr": True,
+                        "pr_title": "Tweak helper increment",
+                        "pr_body": "",
+                        "changed_py_files": ["pkg_b/helper.py"],
+                        "expected_bugs": [],
+                        "backtrack": None,
+                    },
+                ]
+                ds_path = tmp / "dev.json"
+                ds_path.write_text(json.dumps(cases, ensure_ascii=False, indent=2), encoding="utf-8")
+                out_dir = tmp / "out"
+                variants = ["v04_phase4", "v05_concerns_same", "v05_generalist_same"]
                 payload = await run_real_pr_eval(
-                    dataset_path=dev_dataset,
-                    variants=["v04_phase4", "v05_concerns_same", "v05_generalist_same"],
+                    dataset_path=ds_path,
+                    repo_overrides={"demo/sample": repo},
+                    variants=variants,
                     repeats=1,
                     case_concurrency=2,
                     force_mock=True,
-                    limit=3,
                     out_dir=out_dir,
                 )
                 self.assertEqual(payload["test_tier"], "pipeline_mock_only")
                 self.assertTrue((out_dir / "s0_report.md").is_file())
                 self.assertTrue((out_dir / "adjudication_queue.json").is_file())
                 self.assertTrue((out_dir / "rejected_audit_pool.json").is_file())
-                for v in ("v04_phase4", "v05_concerns_same", "v05_generalist_same"):
+                for v in variants:
                     self.assertEqual(payload["stats"][v]["case_errors_total"], 0)
+                    self.assertEqual(payload["stats"][v]["total_cases_total"], 2)
 
         asyncio.run(_run())
+
+    def test_committed_s0_dataset_is_valid_and_holdout_lock_matches(self) -> None:
+        """不联网、不克隆：校验已提交的开发集结构，以及留出集仍与 holdout.lock 一致（只比对哈希，不读取内容）。"""
+        real_prs = Path(__file__).resolve().parents[1] / "eval" / "real_prs"
+        dev_dataset = real_prs / "dev.json"
+        holdout_dataset = real_prs / "holdout.json"
+        if not dev_dataset.is_file() or not holdout_dataset.is_file():
+            self.skipTest("eval/real_prs 数据集未就绪")
+
+        dev_cases = json.loads(dev_dataset.read_text(encoding="utf-8"))
+        self.assertEqual(validate_real_pr_dataset(dev_cases), [])
+        self.assertTrue((real_prs / "holdout.lock").is_file())
+        self.assertIsNotNone(verify_dataset_lock(holdout_dataset))
 
 
 if __name__ == "__main__":
