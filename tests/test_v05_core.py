@@ -11,6 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
+from openai import BadRequestError
+
 from code_review_agent.agent.mcp_bridge import MCPToolHub
 from code_review_agent.agent.v05 import (
     CONCERNS,
@@ -20,7 +23,12 @@ from code_review_agent.agent.v05 import (
 )
 from code_review_agent.config import RoleModelSpec, Settings
 from code_review_agent.eval.real_pr_runner import list_backends, run_real_pr_eval
-from code_review_agent.llm.router import V05_ROLES, V05ModelRouter
+from code_review_agent.llm.router import (
+    _NO_JSON_OBJECT_MODELS,
+    V05_ROLES,
+    ModelRouterError,
+    V05ModelRouter,
+)
 from code_review_agent.observability.tracer import ReviewTracer
 from code_review_agent.skills.loader import SkillRegistry
 
@@ -401,11 +409,384 @@ class TestV05Core(unittest.TestCase):
                 self.assertEqual(len(tracer.v05_rejected_audit_pool), 2)
                 self.assertGreater(tracer.prefix_cache_hit_rate, 0.0)
                 self.assertGreater(tracer.v05_verifier_refutation_rate, 0.0)
+                # 验证者损坏 JSON 计入 verifier_errors，不混入真实 uncertain（分母仅含有效完成验证的 3 条）
+                self.assertEqual(result.run_record["verifier_stats"]["attempted"], 4)
+                self.assertEqual(result.run_record["verifier_stats"]["total"], 3)
+                self.assertEqual(result.run_record["verifier_stats"]["uncertain"], 0)
+                self.assertEqual(result.run_record["verifier_stats"]["errors"], 1)
+                self.assertEqual(len(result.run_record["verifier_errors"]), 1)
+                self.assertEqual(tracer.v05_verifier_errors, 1)
 
                 # 5. 验证者独立上下文不包含审查者系统提示词
                 self.assertEqual(len(verifier_prompts), 4)
                 for vp in verifier_prompts:
                     self.assertNotIn("本轮专属关注点", vp)
+
+        asyncio.run(_run())
+
+    def test_v05_heterogeneous_verifier_raises_when_not_distinct(self) -> None:
+        # 仅配置单一强模型（即使配置了 fast_llm_model），开启异构验证必须直接报错而非静默退回同模型
+        same_only = Settings(
+            openai_api_key="sk-ds",
+            openai_base_url="https://api.deepseek.com",
+            llm_model="deepseek-v4-pro",
+            fast_llm_model="deepseek-flash",
+        )
+        with self.assertRaises(ModelRouterError):
+            V05ModelRouter(same_only, heterogeneous_verifier=True)
+
+        # 显式把 v05_reviewer 与 v05_verifier 指向同一模型家族和型号时，同样直接报错
+        explicit_same = Settings(
+            openai_api_key="sk-kimi",
+            openai_base_url="https://api.kimi.com/v1",
+            llm_model="k3.1-pro",
+            v05_reviewer=RoleModelSpec(model="k3.1-pro", api_key="sk-kimi", provider="kimi"),
+            v05_verifier=RoleModelSpec(model="k3.1-pro", api_key="sk-kimi", provider="kimi"),
+        )
+        with self.assertRaises(ModelRouterError):
+            V05ModelRouter(explicit_same, heterogeneous_verifier=True)
+
+    def test_v05_router_propagates_cancellation_and_timeout(self) -> None:
+        async def _run() -> None:
+            settings = Settings(
+                openai_api_key="sk-test",
+                openai_base_url="https://api.deepseek.com",
+                llm_model="deepseek-v4-pro",
+                llm_timeout_seconds=10.0,
+            )
+
+            async def _hanging_handler(**_kwargs):
+                await asyncio.sleep(5.0)
+                return _make_chat_response("{}")
+
+            router = V05ModelRouter(
+                settings,
+                client_factory=lambda _ep: _FakeClient(_hanging_handler),
+                same_endpoint_retries=1,
+                retry_backoff_seconds=0.0,
+            )
+            # 外层 asyncio.wait_for 触发 CancelledError 时不得被包成 ModelRouterError
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    router.chat("reviewer", [{"role": "user", "content": "hi"}]),
+                    timeout=0.05,
+                )
+
+            task = asyncio.create_task(router.chat("reviewer", [{"role": "user", "content": "hi"}]))
+            await asyncio.sleep(0.02)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(_run())
+
+    def test_v05_router_only_disables_json_mode_on_response_format_400(self) -> None:
+        async def _run() -> None:
+            model_name = "test-model-json-guard-400"
+            _NO_JSON_OBJECT_MODELS.discard(model_name)
+            try:
+                settings = Settings(
+                    openai_api_key="sk-test",
+                    openai_base_url="https://api.example.com/v1",
+                    llm_model=model_name,
+                )
+                seen_response_formats: list[Any] = []
+                mode = {"kind": "context_length"}
+
+                def _make_bad_request(msg: str) -> BadRequestError:
+                    req = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
+                    resp = httpx.Response(400, request=req)
+                    return BadRequestError(msg, response=resp, body={"error": {"message": msg}})
+
+                async def _handler(**kwargs):
+                    seen_response_formats.append(kwargs.get("response_format"))
+                    if mode["kind"] == "context_length":
+                        raise _make_bad_request("This model's maximum context length is 128000 tokens")
+                    if mode["kind"] == "unsupported_rf" and "response_format" in kwargs:
+                        raise _make_bad_request("Invalid parameter: response_format json_object is not supported")
+                    return _make_chat_response('{"ok": true}')
+
+                router = V05ModelRouter(
+                    settings,
+                    client_factory=lambda _ep: _FakeClient(_handler),
+                    same_endpoint_retries=0,
+                )
+
+                # 1. 上下文超长导致的 400 不得永久关闭 JSON 模式
+                with self.assertRaises(ModelRouterError):
+                    await router.chat(
+                        "reviewer",
+                        [{"role": "user", "content": "too long"}],
+                        response_format={"type": "json_object"},
+                    )
+                self.assertNotIn(model_name, _NO_JSON_OBJECT_MODELS)
+
+                # 2. 下一次正常请求仍应携带 response_format
+                mode["kind"] = "ok"
+                await router.chat(
+                    "reviewer",
+                    [{"role": "user", "content": "normal"}],
+                    response_format={"type": "json_object"},
+                )
+                self.assertEqual(seen_response_formats[-1], {"type": "json_object"})
+
+                # 3. 明确报 response_format 不支持时，才降级重试并加入 _NO_JSON_OBJECT_MODELS
+                mode["kind"] = "unsupported_rf"
+                await router.chat(
+                    "reviewer",
+                    [{"role": "user", "content": "fallback"}],
+                    response_format={"type": "json_object"},
+                )
+                self.assertIn(model_name, _NO_JSON_OBJECT_MODELS)
+                self.assertIsNone(seen_response_formats[-1])
+            finally:
+                _NO_JSON_OBJECT_MODELS.discard(model_name)
+
+        asyncio.run(_run())
+
+    def test_v05_tool_loop_responds_to_all_tool_call_ids_when_over_four(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                repo, base_sha, head_sha = _init_sample_repo(Path(tmpdir))
+                settings = Settings(
+                    openai_api_key="sk-test",
+                    openai_base_url="https://api.deepseek.com",
+                    llm_model="deepseek-v4-pro",
+                    max_explore_steps=1,
+                    max_verify_steps=0,
+                )
+
+                captured_step1_messages: list[dict[str, Any]] = []
+                step_counter = {"n": 0}
+
+                async def _handler(**kwargs):
+                    step_counter["n"] += 1
+                    if step_counter["n"] == 1:
+                        # 一次发出 6 个工具调用（超过单步 4 个执行上限）
+                        tcs = [
+                            SimpleNamespace(
+                                id=f"call_{i}",
+                                function=SimpleNamespace(
+                                    name="code_intel__extract_file_symbols",
+                                    arguments=json.dumps({"file_path": "pkg_a/auth.py"}),
+                                ),
+                            )
+                            for i in range(6)
+                        ]
+                        return SimpleNamespace(
+                            choices=[SimpleNamespace(message=SimpleNamespace(content="", tool_calls=tcs))],
+                            usage=SimpleNamespace(prompt_tokens=100, completion_tokens=30),
+                        )
+                    captured_step1_messages.extend(kwargs["messages"])
+                    return _make_chat_response(json.dumps({"findings": []}))
+
+                router = V05ModelRouter(
+                    settings,
+                    client_factory=lambda _ep: _FakeClient(_handler),
+                )
+                tracer = ReviewTracer("test:v05:many_tools")
+                async with MCPToolHub() as hub:
+                    res = await run_v05_review(
+                        repo_path=str(repo),
+                        base_ref=base_sha,
+                        head_ref=head_sha,
+                        hub=hub,
+                        settings=settings,
+                        tracer=tracer,
+                        router=router,
+                        reviewer_mode="generalist",
+                    )
+
+                self.assertEqual(res.run_record["review_errors"], [])
+                tool_msgs = [m for m in captured_step1_messages if m.get("role") == "tool"]
+                self.assertEqual([m["tool_call_id"] for m in tool_msgs], [f"call_{i}" for i in range(6)])
+                self.assertTrue(tool_msgs[4]["content"].startswith("Skipped:"))
+                self.assertTrue(tool_msgs[5]["content"].startswith("Skipped:"))
+                mcp_spans = [s for s in tracer.spans if s.kind == "mcp_tool"]
+                self.assertEqual(len(mcp_spans), 4)
+
+        asyncio.run(_run())
+
+    def test_v05_reviewer_parse_failures_recorded_and_update_coverage(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                repo, base_sha, head_sha = _init_sample_repo(Path(tmpdir))
+                settings = Settings(
+                    openai_api_key="sk-test",
+                    openai_base_url="https://api.deepseek.com",
+                    llm_model="deepseek-v4-pro",
+                    max_explore_steps=0,
+                    max_verify_steps=0,
+                )
+
+                # 场景 1：4 个审查者全部返回非 JSON，必须记入 review_errors/failed_concerns 且 coverage 归零
+                async def _all_non_json(**_kwargs):
+                    return _make_chat_response("Sorry, I cannot output JSON right now.")
+
+                router_all_fail = V05ModelRouter(
+                    settings,
+                    client_factory=lambda _ep: _FakeClient(_all_non_json),
+                )
+                tracer1 = ReviewTracer("test:v05:all_parse_fail")
+                async with MCPToolHub() as hub:
+                    res1 = await run_v05_review(
+                        repo_path=str(repo),
+                        base_ref=base_sha,
+                        head_ref=head_sha,
+                        hub=hub,
+                        settings=settings,
+                        tracer=tracer1,
+                        router=router_all_fail,
+                        reviewer_mode="concerns",
+                        warmup_prefix_cache=False,
+                    )
+
+                rr1 = res1.run_record
+                self.assertEqual(len(rr1["review_errors"]), len(CONCERNS))
+                self.assertEqual(rr1["failed_concerns"], list(CONCERNS))
+                self.assertEqual(rr1["concerns_succeeded"], [])
+                self.assertEqual(rr1["coverage"]["reviewed_files"], [])
+                self.assertEqual(rr1["coverage"]["coverage_ratio"], 0.0)
+                self.assertEqual(rr1["coverage"]["concern_completion_ratio"], 0.0)
+                self.assertEqual(tracer1.v05_coverage_ratio, 0.0)
+                failed_reasons = {u["path"]: u["reason"] for u in rr1["coverage"]["unreviewed_files"]}
+                self.assertEqual(failed_reasons["pkg_a/auth.py"], "reviewer_failed")
+
+                # 场景 2：仅 security 关注点解析失败，其余 3 个成功 → 记入 failed_concerns，文件标为部分未审
+                async def _security_fail(**kwargs):
+                    task_txt = kwargs["messages"][2]["content"]
+                    if 'concern = "security"' in task_txt:
+                        return _make_chat_response("not valid json")
+                    return _make_chat_response(json.dumps({"findings": []}))
+
+                router_partial = V05ModelRouter(
+                    settings,
+                    client_factory=lambda _ep: _FakeClient(_security_fail),
+                )
+                tracer2 = ReviewTracer("test:v05:partial_fail")
+                async with MCPToolHub() as hub:
+                    res2 = await run_v05_review(
+                        repo_path=str(repo),
+                        base_ref=base_sha,
+                        head_ref=head_sha,
+                        hub=hub,
+                        settings=settings,
+                        tracer=tracer2,
+                        router=router_partial,
+                        reviewer_mode="concerns",
+                        warmup_prefix_cache=False,
+                    )
+
+                rr2 = res2.run_record
+                self.assertEqual(rr2["failed_concerns"], ["security"])
+                self.assertEqual(len(rr2["review_errors"]), 1)
+                self.assertEqual(rr2["coverage"]["reviewed_files"], [])
+                self.assertEqual(rr2["coverage"]["concern_completion_ratio"], 0.75)
+                self.assertTrue(rr2["coverage"]["partially_reviewed_files"])
+
+        asyncio.run(_run())
+
+    def test_v05_verifier_error_separated_from_genuine_uncertain(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                repo, base_sha, head_sha = _init_sample_repo(Path(tmpdir))
+                settings = Settings(
+                    openai_api_key="sk-test",
+                    openai_base_url="https://api.deepseek.com",
+                    llm_model="deepseek-v4-pro",
+                    max_explore_steps=0,
+                    max_verify_steps=0,
+                )
+
+                async def _handler(**kwargs):
+                    sys_msg = kwargs["messages"][0]["content"]
+                    if "去重助手" in sys_msg:
+                        return _make_chat_response(json.dumps({"buckets": {}}))
+                    if "独立的证伪验证者" in sys_msg:
+                        user_txt = kwargs["messages"][1]["content"]
+                        if "genuine_uncertain" in user_txt:
+                            return _make_chat_response(
+                                json.dumps({"verdict": "uncertain", "rationale": "缺少调用方上下文无法证伪"})
+                            )
+                        if "verifier_crash" in user_txt:
+                            raise RuntimeError("simulated verifier outage")
+                        return _make_chat_response(
+                            json.dumps({"verdict": "refuted", "rationale": "不可达分支"})
+                        )
+
+                    # generalist reviewer emits 3 findings
+                    return _make_chat_response(
+                        json.dumps(
+                            {
+                                "findings": [
+                                    {
+                                        "concern": "correctness",
+                                        "file": "pkg_a/auth.py",
+                                        "line_range": [1, 2],
+                                        "symbol": "fn1",
+                                        "claim": "genuine_uncertain: 边界行为不确定",
+                                        "trigger_scenario": "调用方传入特殊值时可能触发",
+                                        "evidence": [{"file": "pkg_a/auth.py", "lines": [1, 2], "snippet": "def verify"}],
+                                    },
+                                    {
+                                        "concern": "correctness",
+                                        "file": "pkg_b/helper.py",
+                                        "line_range": [1, 2],
+                                        "symbol": "fn2",
+                                        "claim": "verifier_crash: 模拟验证者故障",
+                                        "trigger_scenario": "触发验证者运行时异常",
+                                        "evidence": [{"file": "pkg_b/helper.py", "lines": [1, 2], "snippet": "def extra"}],
+                                    },
+                                    {
+                                        "concern": "security",
+                                        "file": "pkg_b/helper.py",
+                                        "line_range": [2, 2],
+                                        "symbol": "fn3",
+                                        "claim": "refuted_case: 误报分支",
+                                        "trigger_scenario": "调用 extra_helper 触发误报",
+                                        "evidence": [{"file": "pkg_b/helper.py", "lines": [2, 2], "snippet": "return x + 1"}],
+                                    },
+                                ]
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+
+                router = V05ModelRouter(
+                    settings,
+                    client_factory=lambda _ep: _FakeClient(_handler),
+                    same_endpoint_retries=0,
+                )
+                tracer = ReviewTracer("test:v05:verifier_err")
+                async with MCPToolHub() as hub:
+                    res = await run_v05_review(
+                        repo_path=str(repo),
+                        base_ref=base_sha,
+                        head_ref=head_sha,
+                        hub=hub,
+                        settings=settings,
+                        tracer=tracer,
+                        router=router,
+                        reviewer_mode="generalist",
+                    )
+
+                vs = res.run_record["verifier_stats"]
+                # 3 条尝试验证：1 条 refuted + 1 条真实 uncertain + 1 条调用失败
+                # 有效分母应为 2（不含调用失败），因此驳回率=0.5、不确定率=0.5、errors=1
+                self.assertEqual(vs["attempted"], 3)
+                self.assertEqual(vs["total"], 2)
+                self.assertEqual(vs["refuted"], 1)
+                self.assertEqual(vs["uncertain"], 1)
+                self.assertEqual(vs["errors"], 1)
+                self.assertAlmostEqual(vs["refutation_rate"], 0.5)
+                self.assertAlmostEqual(vs["uncertain_rate"], 0.5)
+                self.assertEqual(len(res.run_record["verifier_errors"]), 1)
+                self.assertEqual(tracer.v05_verifier_errors, 1)
+                # 两条（真实 uncertain + 验证异常降级 T4）都保留在 folded_findings，且只有异常项带 verification.error
+                self.assertEqual(len(res.folded_findings), 2)
+                err_items = [f for f in res.folded_findings if f["verification"].get("error")]
+                self.assertEqual(len(err_items), 1)
+                self.assertIn("verifier_crash", err_items[0]["claim"])
 
         asyncio.run(_run())
 

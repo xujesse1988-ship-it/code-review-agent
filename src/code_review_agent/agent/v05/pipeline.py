@@ -219,7 +219,21 @@ async def _run_tool_loop(
         }
         working_messages.append(assistant_msg)
 
-        for tc in tool_calls[:4]:
+        max_calls_per_step = 4
+        for idx, tc in enumerate(tool_calls):
+            if idx >= max_calls_per_step:
+                working_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": (
+                            f"Skipped: 单步最多执行 {max_calls_per_step} 个工具调用，"
+                            "请按需在下一步补充调用最关键的工具。"
+                        ),
+                    }
+                )
+                continue
+
             t_tool = time.perf_counter()
             tool_name = tc.function.name
             try:
@@ -359,10 +373,18 @@ async def _run_single_reviewer(
         return [], err_msg
 
     parsed = _parse_json_object(raw_text, context_label=f"v05_reviewer_{reviewer_label}", log_fn=lambda _: None)
-    if not isinstance(parsed, dict) or "findings" not in parsed:
+    if not isinstance(parsed, dict) or "findings" not in parsed or not isinstance(parsed.get("findings"), list):
         if tracer is not None:
             tracer.record_parse_error()
-        return [], None
+        err_msg = f"reviewer:{reviewer_label}({shard.shard_id}) 输出解析失败: 缺少合法 JSON 对象或 findings 列表"
+        if tracer is not None:
+            tracer.record_span(
+                f"v05:reviewer:{reviewer_label}",
+                "node",
+                t0,
+                metadata={"shard": shard.shard_id, "error": err_msg[:200], "parse_error": True},
+            )
+        return [], err_msg
 
     default_concern = reviewer_label if reviewer_label in CONCERNS else "correctness"
     items = _parse_candidate_findings(
@@ -395,6 +417,7 @@ async def _verify_single_candidate(
     - 失败、超时或解析错误一律记为 `uncertain` / `T4`，绝不静默丢弃。
     """
     t0 = time.perf_counter()
+    verifier_error: str | None = None
     if router.use_mock:
         verdict = "confirmed" if finding.has_valid_evidence() and finding.has_valid_trigger() else "uncertain"
         rationale = "[mock] 管线验证通过" if verdict == "confirmed" else "[mock] 证据不足"
@@ -433,12 +456,14 @@ async def _verify_single_candidate(
                 if tracer is not None:
                     tracer.record_parse_error()
                 verdict = "uncertain"
+                verifier_error = f"verifier:{finding.run_local_id} 解析失败: 输出缺失或 verdict 无效"
                 rationale = "验证者输出缺失或格式无效，按 §9 降级为 uncertain"
             else:
                 verdict = raw_verdict
                 rationale = str(parsed.get("rationale") or "").strip()
         except Exception as exc:  # noqa: BLE001
             verdict = "uncertain"
+            verifier_error = f"verifier:{finding.run_local_id} 调用失败: {type(exc).__name__}: {exc}"
             rationale = f"验证调用失败/超时 ({type(exc).__name__})，按 §9 降级为 uncertain"
 
     if verdict == "confirmed":
@@ -451,16 +476,25 @@ async def _verify_single_candidate(
         finding.verification = VerificationResult(verdict="refuted", evidence_tier="T4", rationale=rationale)
         finding.publish = PublishDecision(channel="dropped_refuted", blocking=False)
     else:
-        finding.verification = VerificationResult(verdict="uncertain", evidence_tier="T4", rationale=rationale)
+        finding.verification = VerificationResult(
+            verdict="uncertain",
+            evidence_tier="T4",
+            rationale=rationale,
+            error=verifier_error,
+        )
         finding.publish = PublishDecision(channel="summary_folded", blocking=False)
 
     if tracer is not None:
-        tracer.record_v05_verification(finding.to_dict(), verdict, rationale)
+        tracer.record_v05_verification(finding.to_dict(), verdict, rationale, error=verifier_error)
         tracer.record_span(
             f"v05:verify:{finding.run_local_id}",
             "node",
             t0,
-            metadata={"verdict": verdict, "evidence_tier": finding.verification.evidence_tier},
+            metadata={
+                "verdict": verdict,
+                "evidence_tier": finding.verification.evidence_tier,
+                "verifier_error": bool(verifier_error),
+            },
         )
     return finding
 
@@ -542,16 +576,31 @@ async def run_v05_review(
             "head_ref": head_ref,
             "coverage": {
                 "reviewed_files": context.reviewed_files,
+                "partially_reviewed_files": [],
                 "unreviewed_files": [u.to_dict() for u in context.unreviewed_files],
-                "coverage_ratio": tracer.v05_coverage_ratio if tracer else 0.0,
+                "coverage_ratio": tracer.v05_coverage_ratio if tracer else (0.0 if context.unreviewed_files else 1.0),
+                "concern_completion_ratio": 1.0,
                 "sharded": False,
                 "shards_count": 0,
             },
             "concerns_run": concerns_to_run,
+            "concerns_succeeded": list(concerns_to_run),
+            "failed_concerns": [],
+            "failed_reviewer_slots": [],
             "review_errors": review_errors,
+            "verifier_errors": [],
             "t4_downgraded_count": 0,
             "dedup_merged_count": 0,
-            "verifier_stats": {"total": 0, "confirmed": 0, "refuted": 0, "uncertain": 0, "refutation_rate": 0.0},
+            "verifier_stats": {
+                "attempted": 0,
+                "total": 0,
+                "confirmed": 0,
+                "refuted": 0,
+                "uncertain": 0,
+                "errors": 0,
+                "refutation_rate": 0.0,
+                "uncertain_rate": 0.0,
+            },
             "rejected_audit_pool": [],
         }
         return V05ReviewResult(
@@ -565,9 +614,18 @@ async def run_v05_review(
     raw_candidates: list[Finding] = []
     id_counter = [0]
     first_reviewer_latency_ms = 0.0
+    failed_reviewer_slots: list[dict[str, str]] = []
+    shard_failed_concerns: dict[str, list[str]] = {}
+    shard_succeeded_concerns: dict[str, list[str]] = {}
+    total_reviewer_slots = 0
+    succeeded_reviewer_slots = 0
 
     for shard in context.shards:
+        shard_failed: list[str] = []
+        shard_succeeded: list[str] = []
+
         if mode == "generalist":
+            total_reviewer_slots += 1
             t_r0 = time.perf_counter()
             items, err = await _run_single_reviewer(
                 shard=shard,
@@ -584,9 +642,15 @@ async def run_v05_review(
             raw_candidates.extend(items)
             if err:
                 review_errors.append(err)
+                shard_failed.append("generalist")
+                failed_reviewer_slots.append({"shard_id": shard.shard_id, "concern": "generalist", "error": err})
+            else:
+                shard_succeeded.append("generalist")
+                succeeded_reviewer_slots += 1
         else:
             # 4 个关注点审查者：开启预热时先跑 correctness 预热前缀缓存，再并发跑其余 3 个（§6.2）
             if do_warmup and not active_router.use_mock:
+                total_reviewer_slots += 1
                 t_r0 = time.perf_counter()
                 first_items, first_err = await _run_single_reviewer(
                     shard=shard,
@@ -603,11 +667,19 @@ async def run_v05_review(
                 raw_candidates.extend(first_items)
                 if first_err:
                     review_errors.append(first_err)
+                    shard_failed.append(CONCERNS[0])
+                    failed_reviewer_slots.append(
+                        {"shard_id": shard.shard_id, "concern": CONCERNS[0], "error": first_err}
+                    )
+                else:
+                    shard_succeeded.append(CONCERNS[0])
+                    succeeded_reviewer_slots += 1
                 remaining_concerns = CONCERNS[1:]
             else:
                 remaining_concerns = CONCERNS
 
             if remaining_concerns:
+                total_reviewer_slots += len(remaining_concerns)
                 t_rem = time.perf_counter()
                 batch_results = await asyncio.gather(
                     *(
@@ -627,10 +699,59 @@ async def run_v05_review(
                 )
                 if first_reviewer_latency_ms == 0.0:
                     first_reviewer_latency_ms = round((time.perf_counter() - t_rem) * 1000, 2)
-                for items, err in batch_results:
+                for c, (items, err) in zip(remaining_concerns, batch_results, strict=True):
                     raw_candidates.extend(items)
                     if err:
                         review_errors.append(err)
+                        shard_failed.append(c)
+                        failed_reviewer_slots.append({"shard_id": shard.shard_id, "concern": c, "error": err})
+                    else:
+                        shard_succeeded.append(c)
+                        succeeded_reviewer_slots += 1
+
+        shard_failed_concerns[shard.shard_id] = shard_failed
+        shard_succeeded_concerns[shard.shard_id] = shard_succeeded
+
+    # 按实际审查成功情况回写 coverage：任何存在关注点失败的分片文件均不得标为完全已审
+    failed_concerns_set = {slot["concern"] for slot in failed_reviewer_slots}
+    failed_concerns = [c for c in concerns_to_run if c in failed_concerns_set]
+    concerns_succeeded = [c for c in concerns_to_run if c not in failed_concerns_set]
+
+    final_reviewed_files: list[str] = []
+    partially_reviewed_files: list[dict[str, Any]] = []
+    final_unreviewed_files: list[dict[str, str]] = [u.to_dict() for u in context.unreviewed_files]
+    for shard in context.shards:
+        s_failed = shard_failed_concerns.get(shard.shard_id, [])
+        s_ok = shard_succeeded_concerns.get(shard.shard_id, [])
+        if not s_failed:
+            final_reviewed_files.extend(shard.files)
+        elif not s_ok:
+            for fp in shard.files:
+                final_unreviewed_files.append({"path": fp, "reason": "reviewer_failed"})
+        else:
+            reason = f"partial_reviewer_failed:{','.join(s_failed)}"
+            for fp in shard.files:
+                final_unreviewed_files.append({"path": fp, "reason": reason})
+                partially_reviewed_files.append(
+                    {
+                        "path": fp,
+                        "failed_concerns": list(s_failed),
+                        "succeeded_concerns": list(s_ok),
+                    }
+                )
+
+    total_tracked_files = len(final_reviewed_files) + len(final_unreviewed_files)
+    final_coverage_ratio = round(len(final_reviewed_files) / total_tracked_files, 4) if total_tracked_files > 0 else 1.0
+    concern_completion_ratio = (
+        round(succeeded_reviewer_slots / total_reviewer_slots, 4) if total_reviewer_slots > 0 else 1.0
+    )
+    if tracer is not None:
+        tracer.record_v05_coverage(
+            reviewed_files=final_reviewed_files,
+            unreviewed_files=final_unreviewed_files,
+            concerns_run=concerns_to_run,
+            failed_concerns=failed_concerns,
+        )
 
     # 证据与 trigger_scenario 前置闸门（§6.4）：缺失不静默丢弃，直接降为 T4 并写入审计池
     eligible_candidates: list[Finding] = []
@@ -702,10 +823,12 @@ async def run_v05_review(
         ov.publish = PublishDecision(channel="summary_folded", blocking=False)
         folded.append(ov)
 
-    v_total = len(verified_all)
-    v_confirmed = sum(1 for f in verified_all if f.verification.verdict == "confirmed")
-    v_refuted = len(refuted)
-    v_uncertain = sum(1 for f in verified_all if f.verification.verdict == "uncertain")
+    verifier_errors = [f.verification.error for f in verified_all if f.verification.error]
+    v_valid = [f for f in verified_all if not f.verification.error]
+    v_total = len(v_valid)
+    v_confirmed = sum(1 for f in v_valid if f.verification.verdict == "confirmed")
+    v_refuted = sum(1 for f in v_valid if f.verification.verdict == "refuted")
+    v_uncertain = sum(1 for f in v_valid if f.verification.verdict == "uncertain")
 
     run_record: dict[str, Any] = {
         "run_id": run_id,
@@ -717,32 +840,41 @@ async def run_v05_review(
         "base_ref": base_ref,
         "head_ref": head_ref,
         "coverage": {
-            "reviewed_files": context.reviewed_files,
-            "unreviewed_files": [u.to_dict() for u in context.unreviewed_files],
-            "coverage_ratio": tracer.v05_coverage_ratio if tracer else 1.0,
+            "reviewed_files": final_reviewed_files,
+            "partially_reviewed_files": partially_reviewed_files,
+            "unreviewed_files": final_unreviewed_files,
+            "coverage_ratio": final_coverage_ratio,
+            "concern_completion_ratio": concern_completion_ratio,
             "sharded": context.sharded,
             "shards_count": len(context.shards),
             "total_context_chars": context.total_context_chars,
         },
         "repo_rules_loaded": context.repo_rules_files,
         "concerns_run": concerns_to_run,
+        "concerns_succeeded": concerns_succeeded,
+        "failed_concerns": failed_concerns,
+        "failed_reviewer_slots": failed_reviewer_slots,
         "first_reviewer_latency_ms": first_reviewer_latency_ms,
         "raw_candidates_count": len(raw_candidates),
         "t4_downgraded_count": len(downgraded_t4),
         "dedup_merged_count": dedup_merged_count,
         "overflow_folded_count": len(overflow),
         "verifier_stats": {
+            "attempted": len(verified_all),
             "total": v_total,
             "confirmed": v_confirmed,
             "refuted": v_refuted,
             "uncertain": v_uncertain,
+            "errors": len(verifier_errors),
             "refutation_rate": round(v_refuted / v_total, 4) if v_total else 0.0,
+            "uncertain_rate": round(v_uncertain / v_total, 4) if v_total else 0.0,
         },
         "prefix_cache": {
             "cached_prompt_tokens": tracer.cached_prompt_tokens if tracer else 0,
             "hit_rate": tracer.prefix_cache_hit_rate if tracer else 0.0,
         },
         "review_errors": review_errors,
+        "verifier_errors": verifier_errors,
         "rejected_audit_pool": list(tracer.v05_rejected_audit_pool) if tracer else [],
     }
 

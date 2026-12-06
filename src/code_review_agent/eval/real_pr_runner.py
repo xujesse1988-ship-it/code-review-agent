@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import json
 import math
+import re
 import subprocess
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -198,6 +199,8 @@ def _make_v05_backend(
             "verifier_stats": rr.get("verifier_stats") or {},
             "prefix_cache": rr.get("prefix_cache") or {},
             "review_errors": rr.get("review_errors") or [],
+            "failed_concerns": rr.get("failed_concerns") or [],
+            "verifier_errors": rr.get("verifier_errors") or [],
             "coverage": rr.get("coverage") or {},
             "rejected_audit_pool": rr.get("rejected_audit_pool") or [],
         }
@@ -256,23 +259,133 @@ def checkout_pr_worktree(repo_path: Path, head_sha: str, worktree_root: Path, na
         )
 
 
+_KEYWORD_NOISE_WORDS: frozenset[str] = frozenset(
+    {
+        # commit trailers / git / email / url
+        "co", "authored", "signed", "off", "reviewed", "acked", "tested", "reported",
+        "suggested", "helped", "bot", "pre", "commit", "commits", "users", "noreply",
+        "github", "gitlab", "com", "org", "net", "http", "https", "www", "git",
+        "diff", "index", "dev", "null", "merge", "pull", "branch", "cherry", "picked",
+        "reverts", "revert", "pr", "issue", "issues", "fix", "fixes", "fixed", "bug",
+        # generic python types / identifiers / stopwords / generic paths
+        "bool", "str", "int", "float", "bytes", "list", "dict", "set", "tuple",
+        "any", "object", "type", "types", "data", "value", "values", "item", "items",
+        "key", "keys", "name", "names", "args", "kwargs", "result", "results",
+        "res", "ret", "get", "put", "add", "del", "len", "new", "old", "init",
+        "test", "tests", "check", "checks", "from", "into", "with", "without",
+        "when", "where", "that", "this", "only", "also", "more", "some", "each",
+        "all", "non", "not", "pass", "raise", "except", "try", "finally", "else",
+        "elif", "while", "for", "return", "yield", "async", "await", "lambda",
+        "default", "optional", "union", "var", "obj", "tmp", "err", "exc", "msg",
+        "info", "debug", "warn", "warning", "error", "errors", "code", "file",
+        "files", "line", "lines", "call", "calls", "called", "none", "true", "false",
+        "self", "cls", "def", "class", "import", "python", "change", "update",
+        "remove", "use", "using", "used", "make", "avoid", "ensure", "lib", "src",
+        "core", "utils", "base", "abc", "internal", "_internal", "common", "helper",
+        "helpers", "its", "one", "they", "same", "other", "still", "again", "instead",
+        "otherwise", "never", "after", "run", "handling",
+    }
+)
+_HEX_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+
+
 def _norm_path(p: str) -> str:
     return p.replace("\\", "/").lstrip("./").lower()
 
 
 def _file_matches_bug(finding_file: str, bug: dict[str, Any]) -> bool:
+    """严格路径匹配：支持精确相对路径与带目录层级的多段后缀匹配，禁止仅比对文件名。"""
     ff = _norm_path(finding_file)
     targets = [_norm_path(f) for f in (bug.get("files") or [bug.get("file", "")]) if f]
     if not ff or not targets:
         return False
     for tf in targets:
-        if ff == tf or ff.endswith("/" + tf) or tf.endswith("/" + ff) or Path(ff).name == Path(tf).name:
+        if ff == tf:
+            return True
+        if "/" in tf and ff.endswith("/" + tf):
+            return True
+        if "/" in ff and tf.endswith("/" + ff):
             return True
     return False
 
 
-def _rule_match_score(finding: dict[str, Any], bug: dict[str, Any]) -> int:
-    """计算单条 finding 与回溯已知缺陷的规则匹配分（0 表示不命中）。"""
+def _effective_bug_keywords(bug: dict[str, Any], *, repo: str = "") -> list[str]:
+    """过滤掉仓库名、路径片段、commit trailer 及泛化词后的有效技术关键词。"""
+    excluded: set[str] = set(_KEYWORD_NOISE_WORDS)
+
+    repo_str = repo.strip()
+    if not repo_str:
+        bid = str(bug.get("bug_id") or "")
+        if "__bug__" in bid:
+            repo_str = bid.split("__bug__", 1)[0]
+    if repo_str:
+        for tok in re.findall(r"[a-z0-9_]+", repo_str.lower().replace("-", "_").replace("/", "_")):
+            if tok:
+                excluded.add(tok)
+
+    for fp in (bug.get("files") or [bug.get("file", "")]):
+        norm = _norm_path(str(fp or ""))
+        for part in norm.split("/"):
+            if not part:
+                continue
+            excluded.add(part)
+            if part.endswith(".py"):
+                excluded.add(part[:-3])
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw_k in bug.get("keywords", []) or []:
+        k = str(raw_k or "").strip().lower()
+        if not k or k in seen or k in excluded or k.isdigit() or _HEX_SHA_RE.match(k):
+            continue
+        seen.add(k)
+        out.append(k)
+    return out
+
+
+def _finding_line_span(finding: dict[str, Any]) -> tuple[int, int] | None:
+    lr = finding.get("line_range")
+    if isinstance(lr, (list, tuple)) and lr:
+        nums: list[int] = []
+        for x in lr[:2]:
+            try:
+                v = int(x)
+                if v > 0:
+                    nums.append(v)
+            except (TypeError, ValueError):
+                pass
+        if nums:
+            return (min(nums), max(nums))
+    ln = finding.get("line")
+    if isinstance(ln, int) and ln > 0:
+        return (ln, ln)
+    return None
+
+
+def _lines_near_bug(finding: dict[str, Any], bug: dict[str, Any], *, tol: int = 12) -> bool:
+    bug_lines: list[int] = []
+    for bl in bug.get("lines") or []:
+        try:
+            v = int(bl)
+            if v > 0:
+                bug_lines.append(v)
+        except (TypeError, ValueError):
+            pass
+    if not bug_lines:
+        return False
+    span = _finding_line_span(finding)
+    if span is None:
+        return False
+    f_start, f_end = span
+    return any(f_start - tol <= bl <= f_end + tol for bl in bug_lines)
+
+
+def _keyword_in_text(keyword: str, msg_lower: str) -> bool:
+    return re.search(rf"(?<![a-z0-9_]){re.escape(keyword)}(?![a-z0-9_])", msg_lower) is not None
+
+
+def _rule_match_score(finding: dict[str, Any], bug: dict[str, Any], *, repo: str = "") -> int:
+    """计算单条 finding 与回溯已知缺陷的规则候选匹配分（0 表示不构成候选）。"""
     if not _file_matches_bug(str(finding.get("file", "")), bug):
         return 0
     msg = (
@@ -284,21 +397,20 @@ def _rule_match_score(finding: dict[str, Any], bug: dict[str, Any]) -> int:
         + " "
         + str(finding.get("suggestion", ""))
     ).lower()
-    keywords = [str(k).lower() for k in bug.get("keywords", []) if k]
-    kw_hits = sum(1 for k in keywords if k in msg)
+    keywords = _effective_bug_keywords(bug, repo=repo)
+    kw_hits = sum(1 for k in keywords if _keyword_in_text(k, msg))
+    line_near = _lines_near_bug(finding, bug)
 
-    # 若行号接近被 blame 的行，加位置分
-    line_bonus = 0
-    f_line = finding.get("line")
-    if isinstance(f_line, int) and bug.get("lines"):
-        if any(abs(f_line - int(bl)) <= 12 for bl in bug["lines"]):
-            line_bonus = 2
+    if line_near:
+        if not keywords:
+            return 2
+        if kw_hits >= 1:
+            return kw_hits + 2
+        return 0
 
-    if not keywords:
-        return 1 + line_bonus
-    # 至少命中 2 个关键词，或命中 1 个关键词且行号接近 blame 位置
-    if kw_hits >= 2 or (kw_hits >= 1 and line_bonus > 0):
-        return kw_hits + line_bonus
+    # 行号不接近（或无行号信息）时，仅当命中 ≥2 个清洗后的技术关键词才作为 Judge 候选，绝不单独判为 TP
+    if kw_hits >= 2:
+        return kw_hits
     return 0
 
 
@@ -360,33 +472,45 @@ async def score_real_pr_case(
     matched_finding_indices: set[int] = set()
 
     if not case.get("is_clean_pr") and expected_bugs:
-        # 优先按匹配分做贪心匹配；开启 LLM Judge 时对同文件候选做语义确认
-        scored_pairs: list[tuple[int, int, int]] = []
-        for fi, f in enumerate(findings):
-            for bi, bug in enumerate(expected_bugs):
-                sc = _rule_match_score(f, bug)
-                if sc > 0:
-                    scored_pairs.append((sc, fi, bi))
-        scored_pairs.sort(key=lambda x: -x[0])
-        for _sc, fi, bi in scored_pairs:
-            bid = expected_bugs[bi]["bug_id"]
-            if bid in matched_bug_ids:
-                continue
-            matched_bug_ids.add(bid)
-            matched_finding_indices.add(fi)
-
+        repo_slug = str(case.get("repo") or "")
         if judge_client is not None:
-            for bi, bug in enumerate(expected_bugs):
+            # 启用 LLM Judge 时，规则分仅作候选排序，所有同文件候选均须经 Judge 确认根因才算 TP
+            for bug in expected_bugs:
                 bid = bug["bug_id"]
                 if bid in matched_bug_ids:
                     continue
+                same_file_candidates: list[tuple[int, int, int]] = []
                 for fi, f in enumerate(findings):
+                    if fi in matched_finding_indices:
+                        continue
                     if not _file_matches_bug(str(f.get("file", "")), bug):
                         continue
-                    if await _llm_match_bug(f, bug, judge_client, judge_model):
+                    sc = _rule_match_score(f, bug, repo=repo_slug)
+                    near = 1 if _lines_near_bug(f, bug) else 0
+                    same_file_candidates.append((sc, near, fi))
+                same_file_candidates.sort(key=lambda x: (-x[0], -x[1], x[2]))
+                for _sc, _near, fi in same_file_candidates:
+                    if await _llm_match_bug(findings[fi], bug, judge_client, judge_model):
                         matched_bug_ids.add(bid)
                         matched_finding_indices.add(fi)
                         break
+        else:
+            # 无 LLM Judge 时，规则命中仅当候选，必须同时满足行号接近 blame 位置才计为 TP
+            scored_pairs: list[tuple[int, int, int]] = []
+            for fi, f in enumerate(findings):
+                for bi, bug in enumerate(expected_bugs):
+                    if not _lines_near_bug(f, bug):
+                        continue
+                    sc = _rule_match_score(f, bug, repo=repo_slug)
+                    if sc > 0:
+                        scored_pairs.append((sc, fi, bi))
+            scored_pairs.sort(key=lambda x: (-x[0], x[1], x[2]))
+            for _sc, fi, bi in scored_pairs:
+                bid = expected_bugs[bi]["bug_id"]
+                if bid in matched_bug_ids or fi in matched_finding_indices:
+                    continue
+                matched_bug_ids.add(bid)
+                matched_finding_indices.add(fi)
 
     extra_items: list[dict[str, Any]] = []
     adj_tp_other = 0
@@ -486,21 +610,44 @@ def _mean_std_ci95(values: list[float]) -> tuple[float, float, float]:
     return mean, std, half_width
 
 
+def _run_failure_reasons(meta: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    if meta.get("error"):
+        reasons.append(f"case_error:{meta['error']}")
+    for err in meta.get("review_errors") or []:
+        reasons.append(f"review_error:{err}")
+    if not (meta.get("review_errors") or []) and (meta.get("failed_concerns") or []):
+        reasons.append(f"failed_concerns:{','.join(str(c) for c in meta['failed_concerns'])}")
+    return reasons
+
+
+def _is_failed_run(run: dict[str, Any]) -> bool:
+    if run.get("failed"):
+        return True
+    if (run.get("score") or {}).get("excluded_due_to_error"):
+        return True
+    return bool(_run_failure_reasons(run.get("meta") or {}))
+
+
 def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
-    tp_known = sum(r["score"]["tp_known"] for r in runs)
-    fn_known = sum(r["score"]["fn_known"] for r in runs)
-    extra = sum(r["score"]["extra_unmatched"] for r in runs)
-    total_findings = sum(r["score"]["total_findings"] for r in runs)
+    valid_runs = [r for r in runs if not _is_failed_run(r)]
+    failed_runs = [r for r in runs if _is_failed_run(r)]
 
-    adj_tp_known_ov = sum(r["score"]["adj_tp_known_override"] for r in runs)
-    adj_tp_other = sum(r["score"]["adj_tp_other_real_bug"] for r in runs)
-    adj_fp = sum(r["score"]["adj_fp"] for r in runs)
-    adj_nit = sum(r["score"]["adj_nit"] for r in runs)
-    adj_pending = sum(r["score"]["adj_pending"] for r in runs)
+    tp_known = sum(r["score"]["tp_known"] for r in valid_runs)
+    fn_known = sum(r["score"]["fn_known"] for r in valid_runs)
+    extra = sum(r["score"]["extra_unmatched"] for r in valid_runs)
+    total_findings = sum(r["score"]["total_findings"] for r in valid_runs)
 
-    clean_cases = sum(1 for r in runs if r["score"]["is_clean_pr"])
-    clean_flagged = sum(r["score"]["clean_pr_flagged"] for r in runs)
-    n_cases = max(1, len(runs))
+    adj_tp_known_ov = sum(r["score"]["adj_tp_known_override"] for r in valid_runs)
+    adj_tp_other = sum(r["score"]["adj_tp_other_real_bug"] for r in valid_runs)
+    adj_fp = sum(r["score"]["adj_fp"] for r in valid_runs)
+    adj_nit = sum(r["score"]["adj_nit"] for r in valid_runs)
+    adj_pending = sum(r["score"]["adj_pending"] for r in valid_runs)
+
+    clean_cases = sum(1 for r in valid_runs if r["score"]["is_clean_pr"])
+    clean_flagged = sum(r["score"]["clean_pr_flagged"] for r in valid_runs)
+    n_valid = len(valid_runs)
+    n_denom = max(1, n_valid)
 
     known_recall = tp_known / (tp_known + fn_known) if (tp_known + fn_known) else 0.0
     strict_known_precision = tp_known / total_findings if total_findings else 0.0
@@ -510,17 +657,26 @@ def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[st
     adj_denom = adj_tp_total + adj_fp + adj_nit
     adjudicated_precision = (adj_tp_total / adj_denom) if (adj_denom > 0 and (adj_tp_known_ov + adj_tp_other + adj_fp + adj_nit) > 0) else None
 
-    latencies = [float(r["trace"].get("total_duration_ms", 0.0)) for r in runs]
-    tokens = [int(r["trace"].get("total_tokens", 0)) for r in runs]
-    costs = [float(r["trace"].get("estimated_cost_usd", 0.0)) for r in runs]
-    prompt_tok_sum = sum(int(r["trace"].get("prompt_tokens", 0)) for r in runs)
-    cached_tok_sum = sum(int(r["trace"].get("cached_prompt_tokens", 0)) for r in runs)
-    v_total = sum(int((r.get("meta", {}).get("verifier_stats") or {}).get("total", 0)) for r in runs)
-    v_refuted = sum(int((r.get("meta", {}).get("verifier_stats") or {}).get("refuted", 0)) for r in runs)
+    latencies = [float(r["trace"].get("total_duration_ms", 0.0)) for r in valid_runs]
+    tokens = [int(r["trace"].get("total_tokens", 0)) for r in valid_runs]
+    costs = [float(r["trace"].get("estimated_cost_usd", 0.0)) for r in valid_runs]
+    prompt_tok_sum = sum(int(r["trace"].get("prompt_tokens", 0)) for r in valid_runs)
+    cached_tok_sum = sum(int(r["trace"].get("cached_prompt_tokens", 0)) for r in valid_runs)
+    v_total = sum(int((r.get("meta", {}).get("verifier_stats") or {}).get("total", 0)) for r in valid_runs)
+    v_refuted = sum(int((r.get("meta", {}).get("verifier_stats") or {}).get("refuted", 0)) for r in valid_runs)
+    v_uncertain = sum(int((r.get("meta", {}).get("verifier_stats") or {}).get("uncertain", 0)) for r in valid_runs)
+    v_errors = sum(
+        len(r.get("meta", {}).get("verifier_errors") or [])
+        or int((r.get("meta", {}).get("verifier_stats") or {}).get("errors", 0))
+        for r in runs
+    )
 
     return {
         "variant": variant,
-        "cases": len(runs),
+        "cases": n_valid,
+        "total_cases": len(runs),
+        "failed_cases": len(failed_runs),
+        "failed_case_ids": [str((r.get("score") or {}).get("case_id") or "") for r in failed_runs],
         "tp_known": tp_known,
         "fn_known": fn_known,
         "total_findings": total_findings,
@@ -535,19 +691,21 @@ def aggregate_single_repeat(variant: str, runs: list[dict[str, Any]]) -> dict[st
         "clean_pr_fpr": round(clean_flagged / clean_cases, 4) if clean_cases else 0.0,
         "clean_cases": clean_cases,
         "clean_flagged": clean_flagged,
-        "avg_comments_per_pr": round(total_findings / n_cases, 2),
-        "avg_tokens_per_pr": round(sum(tokens) / n_cases, 1),
-        "avg_cost_usd_per_pr": round(sum(costs) / n_cases, 5),
+        "avg_comments_per_pr": round(total_findings / n_denom, 2) if n_valid else 0.0,
+        "avg_tokens_per_pr": round(sum(tokens) / n_denom, 1) if n_valid else 0.0,
+        "avg_cost_usd_per_pr": round(sum(costs) / n_denom, 5) if n_valid else 0.0,
         "p50_latency_ms": round(_percentile(latencies, 0.50), 1),
         "p95_latency_ms": round(_percentile(latencies, 0.95), 1),
         "prefix_cache_hit_rate": round(cached_tok_sum / prompt_tok_sum, 4) if prompt_tok_sum > 0 else 0.0,
         "verifier_refutation_rate": round(v_refuted / v_total, 4) if v_total > 0 else 0.0,
-        "t4_downgraded_total": sum(int(r.get("meta", {}).get("t4_downgraded_count") or 0) for r in runs),
-        "audit_pool_total": sum(len(r.get("meta", {}).get("rejected_audit_pool") or []) for r in runs),
-        "case_errors": sum(1 for r in runs if r.get("meta", {}).get("error")),
-        "review_errors": sum(len(r.get("meta", {}).get("review_errors") or []) for r in runs),
-        "folded_total": sum(int(r.get("meta", {}).get("folded_count") or 0) for r in runs),
-        "uncertain_or_t4_total": sum(int(r.get("meta", {}).get("uncertain_or_t4_count") or 0) for r in runs),
+        "verifier_uncertain_rate": round(v_uncertain / v_total, 4) if v_total > 0 else 0.0,
+        "t4_downgraded_total": sum(int(r.get("meta", {}).get("t4_downgraded_count") or 0) for r in valid_runs),
+        "audit_pool_total": sum(len(r.get("meta", {}).get("rejected_audit_pool") or []) for r in valid_runs),
+        "case_errors": sum(1 for r in runs if (r.get("meta") or {}).get("error")),
+        "review_errors": sum(len((r.get("meta") or {}).get("review_errors") or []) for r in runs),
+        "verifier_errors": v_errors,
+        "folded_total": sum(int(r.get("meta", {}).get("folded_count") or 0) for r in valid_runs),
+        "uncertain_or_t4_total": sum(int(r.get("meta", {}).get("uncertain_or_t4_count") or 0) for r in valid_runs),
     }
 
 
@@ -567,12 +725,13 @@ def aggregate_repeats(
         "p95_latency_ms",
         "prefix_cache_hit_rate",
         "verifier_refutation_rate",
+        "verifier_uncertain_rate",
     )
     for v in variants:
         reps = [rep[v] for rep in per_rep_summaries]
         entry: dict[str, Any] = {"variant": v, "repeats": len(reps)}
         for k in metric_keys:
-            vals = [float(r[k]) for r in reps]
+            vals = [float(r.get(k, 0.0)) for r in reps]
             mean, std, ci95 = _mean_std_ci95(vals)
             entry[f"{k}_mean"] = round(mean, 4)
             entry[f"{k}_std"] = round(std, 4)
@@ -587,12 +746,17 @@ def aggregate_repeats(
             entry["adjudicated_precision_mean"] = None
             entry["adjudicated_precision_ci95"] = None
 
+        entry["valid_cases_total"] = sum(r["cases"] for r in reps)
+        entry["total_cases_total"] = sum(r.get("total_cases", r["cases"]) for r in reps)
+        entry["failed_cases_total"] = sum(r.get("failed_cases", 0) for r in reps)
+        entry["failed_case_ids"] = sorted({cid for r in reps for cid in (r.get("failed_case_ids") or []) if cid})
         entry["tp_known_total"] = sum(r["tp_known"] for r in reps)
         entry["fn_known_total"] = sum(r["fn_known"] for r in reps)
         entry["extra_unmatched_total"] = sum(r["extra_unmatched"] for r in reps)
         entry["adj_pending_total"] = sum(r["adj_pending"] for r in reps)
         entry["case_errors_total"] = sum(r["case_errors"] for r in reps)
         entry["review_errors_total"] = sum(r["review_errors"] for r in reps)
+        entry["verifier_errors_total"] = sum(r.get("verifier_errors", 0) for r in reps)
         entry["folded_total"] = sum(r["folded_total"] for r in reps)
         entry["uncertain_or_t4_total"] = sum(r["uncertain_or_t4_total"] for r in reps)
         entry["t4_downgraded_total"] = sum(r.get("t4_downgraded_total", 0) for r in reps)
@@ -682,19 +846,33 @@ def render_s0_report_markdown(
             "",
             "## 2. 观测指标（§13.2 只观测、不设目标）",
             "",
-            "| 后端变体 | Known TP / FN | 额外告警 | 待裁决 | 折叠 / T4 降级 | Prefix 缓存命中率 | 验证驳回率 | 审计池 | Case/Review 异常 |",
-            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            "| 后端变体 | 有效/总用例 | Known TP / FN | 额外告警 | 待裁决 | 折叠 / T4 降级 | Prefix 缓存命中率 | 验证驳回 / 不确定率 | 审计池 | Case/Review/Verifier 异常 |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
     )
+    failed_notes: list[str] = []
     for v in variants:
         s = stats[v]
+        valid_cnt = s.get("valid_cases_total", len(dataset) * repeats)
+        total_cnt = s.get("total_cases_total", len(dataset) * repeats)
         lines.append(
-            f"| `{v}` | {s['tp_known_total']} / {s['fn_known_total']} | {s['extra_unmatched_total']} "
+            f"| `{v}` | {valid_cnt} / {total_cnt} | {s['tp_known_total']} / {s['fn_known_total']} | {s['extra_unmatched_total']} "
             f"| {s['adj_pending_total']} | {s['folded_total']} / {s.get('t4_downgraded_total', 0)} "
             f"| {s.get('prefix_cache_hit_rate_mean', 0.0)*100:.1f}% "
-            f"| {s.get('verifier_refutation_rate_mean', 0.0)*100:.1f}% "
+            f"| {s.get('verifier_refutation_rate_mean', 0.0)*100:.1f}% / {s.get('verifier_uncertain_rate_mean', 0.0)*100:.1f}% "
             f"| {s.get('audit_pool_total', 0)} "
-            f"| {s['case_errors_total']} / {s['review_errors_total']} |"
+            f"| {s['case_errors_total']} / {s['review_errors_total']} / {s.get('verifier_errors_total', 0)} |"
+        )
+        if s.get("failed_cases_total", 0) > 0:
+            ids_preview = ", ".join(f"`{cid}`" for cid in (s.get("failed_case_ids") or [])[:10])
+            failed_notes.append(f"`{v}` 剔除 `{s['failed_cases_total']}` 条失败用例（{ids_preview}）")
+
+    if failed_notes:
+        lines.extend(
+            [
+                "",
+                "> **⚠️ 失败用例已从主指标剔除**：" + "；".join(failed_notes) + "。",
+            ]
         )
 
     lines.extend(
@@ -836,33 +1014,61 @@ async def run_real_pr_eval(
                             except Exception as exc:  # noqa: BLE001
                                 meta = {"error": f"{type(exc).__name__}: {exc}"[:300]}
 
-                            score, extra_items = await score_real_pr_case(
-                                variant,
-                                case,
-                                findings,
-                                judge_client=judge_client,
-                                judge_model=judge_model,
-                                adjudications=adjudications,
-                            )
-                            for item in extra_items:
-                                adjudication_items_by_id.setdefault(item["adjudication_id"], item)
-                            for ap in meta.get("rejected_audit_pool") or []:
-                                audit_pool_items.append(
-                                    {
-                                        "repeat": rep_idx,
-                                        "variant": variant,
-                                        "case_id": case["id"],
-                                        "repo": case["repo"],
-                                        "is_clean_pr": bool(case.get("is_clean_pr")),
-                                        **ap,
-                                    }
+                            failure_reasons = _run_failure_reasons(meta)
+                            is_failed = bool(failure_reasons)
+                            if meta.get("error"):
+                                score = {
+                                    "case_id": case["id"],
+                                    "repo": case["repo"],
+                                    "is_clean_pr": bool(case.get("is_clean_pr")),
+                                    "expected_bugs": len(case.get("expected_bugs") or []),
+                                    "total_findings": 0,
+                                    "tp_known": 0,
+                                    "fn_known": 0,
+                                    "extra_unmatched": 0,
+                                    "clean_pr_flagged": 0,
+                                    "adj_tp_known_override": 0,
+                                    "adj_tp_other_real_bug": 0,
+                                    "adj_fp": 0,
+                                    "adj_nit": 0,
+                                    "adj_pending": 0,
+                                    "matched_bug_ids": [],
+                                    "excluded_due_to_error": True,
+                                }
+                                extra_items = []
+                            else:
+                                score, extra_items = await score_real_pr_case(
+                                    variant,
+                                    case,
+                                    findings,
+                                    judge_client=judge_client,
+                                    judge_model=judge_model,
+                                    adjudications=adjudications,
                                 )
+                                if is_failed:
+                                    score["excluded_due_to_error"] = True
+
+                            if not is_failed:
+                                for item in extra_items:
+                                    adjudication_items_by_id.setdefault(item["adjudication_id"], item)
+                                for ap in meta.get("rejected_audit_pool") or []:
+                                    audit_pool_items.append(
+                                        {
+                                            "repeat": rep_idx,
+                                            "variant": variant,
+                                            "case_id": case["id"],
+                                            "repo": case["repo"],
+                                            "is_clean_pr": bool(case.get("is_clean_pr")),
+                                            **ap,
+                                        }
+                                    )
                             t_sum = tracer.summary()
                             completed += 1
                             if progress:
+                                status_tag = " [FAILED/EXCLUDED]" if is_failed else ""
                                 print(
                                     f"[S0 Eval] r{rep_idx + 1}/{repeats} {variant} "
-                                    f"[{completed}/{total_cases}] {case['id']} -> "
+                                    f"[{completed}/{total_cases}] {case['id']}{status_tag} -> "
                                     f"findings={len(findings)} tp={score['tp_known']}/{score['expected_bugs']} "
                                     f"tok={t_sum['total_tokens']} ({t_sum['total_duration_ms']:.0f}ms)",
                                     flush=True,
@@ -872,6 +1078,8 @@ async def run_real_pr_eval(
                                 "trace": t_sum,
                                 "meta": meta,
                                 "findings": findings,
+                                "failed": is_failed,
+                                "failure_reasons": failure_reasons,
                             }
 
                     per_variant[variant] = list(
@@ -944,6 +1152,9 @@ async def apply_adjudications_offline(
         for v in variants:
             updated_runs: list[dict[str, Any]] = []
             for run in rep[v]:
+                if _is_failed_run(run):
+                    updated_runs.append(run)
+                    continue
                 cid = run["score"]["case_id"]
                 case = by_id[cid]
                 new_score, _ = await score_real_pr_case(v, case, run["findings"], adjudications=adjudications)

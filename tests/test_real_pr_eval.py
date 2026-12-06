@@ -9,18 +9,24 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from code_review_agent.eval.real_pr_collector import (
     collect_from_local_repo,
+    extract_keywords,
     is_production_python_file,
     stratified_split,
 )
 from code_review_agent.eval.real_pr_runner import (
+    _effective_bug_keywords,
+    _file_matches_bug,
+    _rule_match_score,
     apply_adjudications_offline,
     checkout_pr_worktree,
     register_backend,
     run_real_pr_eval,
+    score_real_pr_case,
 )
 from code_review_agent.eval.real_pr_schema import (
     validate_real_pr_dataset,
@@ -363,6 +369,192 @@ class TestRealPREval(unittest.TestCase):
             self.assertEqual(payload["test_tier"], "pipeline_mock_only")
             self.assertEqual(payload["stats"]["v04_phase4"]["case_errors_total"], 0)
             self.assertTrue((out_dir / "s0_report.md").exists())
+
+    def test_known_bug_matching_rejects_noise_keywords_basename_and_unconfirmed_rules(self) -> None:
+        # 1. 复现评审问题：仓库名、路径片段、trailer 与泛化词不得充当命中依据
+        aio_bug = {
+            "bug_id": "aio-libs__aiohttp__bug__pr11634__cde03b98__gt1",
+            "file": "aiohttp/client.py",
+            "files": ["aiohttp/client.py"],
+            "lines": [593, 594, 595, 596, 597, 598, 599, 600],
+            "description": "Fix loading netrc when NETRC env var is not set",
+            "keywords": [
+                "netrc", "auth", "aiohttp", "client", "data", "bool",
+                "authored", "com", "pre", "bot", "_trust_env",
+            ],
+            "fix_diff_excerpt": "- if auth is None and os.environ.get('NETRC'):\n+ if auth is None:",
+        }
+        cleaned_kws = _effective_bug_keywords(aio_bug, repo="aio-libs/aiohttp")
+        for noise in ("aiohttp", "client", "data", "bool", "authored", "com", "pre", "bot"):
+            self.assertNotIn(noise, cleaned_kws)
+        self.assertIn("netrc", cleaned_kws)
+
+        vague_finding = {
+            "file": "aiohttp/client.py",
+            "line": 595,
+            "claim": "aiohttp 中 data 变量在异常路径下可能未被正确处理",
+        }
+        self.assertEqual(_rule_match_score(vague_finding, aio_bug, repo="aio-libs/aiohttp"), 0)
+
+        # 2. 禁止仅比对文件名（basename）
+        base_bug = {
+            "bug_id": "celery__celery__bug__pr1__deadbeef__gt1",
+            "file": "celery/backends/base.py",
+            "files": ["celery/backends/base.py"],
+            "lines": [100],
+            "keywords": ["chord", "errback"],
+        }
+        self.assertFalse(_file_matches_bug("base.py", base_bug))
+        self.assertFalse(_file_matches_bug("celery/worker/base.py", base_bug))
+        self.assertTrue(_file_matches_bug("celery/backends/base.py", base_bug))
+        self.assertTrue(_file_matches_bug("backends/base.py", base_bug))
+
+        # 3. 无 LLM Judge 时，行号远离 blame 位置即使命中多个有效关键词也不自动算 TP
+        case = {
+            "id": "aio-libs__aiohttp__bug__pr11634__cde03b98",
+            "repo": "aio-libs/aiohttp",
+            "head_sha": "cde03b98",
+            "pr_title": "Fix netrc",
+            "is_clean_pr": False,
+            "expected_bugs": [aio_bug],
+        }
+        far_finding = {
+            "file": "aiohttp/client.py",
+            "line": 20,
+            "claim": "netrc auth and _trust_env mishandled",
+        }
+        near_finding = {
+            "file": "aiohttp/client.py",
+            "line": 596,
+            "claim": "netrc auth skipped when NETRC env var unset",
+        }
+        sc_far, _ = asyncio.run(score_real_pr_case("v05_test", case, [far_finding]))
+        self.assertEqual(sc_far["tp_known"], 0)
+
+        sc_near, _ = asyncio.run(score_real_pr_case("v05_test", case, [near_finding]))
+        self.assertEqual(sc_near["tp_known"], 1)
+
+        # 4. 开启 LLM Judge 时，规则命中绝不跳过 Judge 复核
+        judge_calls = {"count": 0}
+
+        def _make_fake_judge(matched: bool):
+            async def _create(**_kwargs):
+                judge_calls["count"] += 1
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({"matched": matched})))]
+                )
+
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_create)))
+
+        sc_judge_no, _ = asyncio.run(
+            score_real_pr_case(
+                "v05_test",
+                case,
+                [near_finding],
+                judge_client=_make_fake_judge(False),
+                judge_model="judge-test",
+            )
+        )
+        self.assertEqual(judge_calls["count"], 1)
+        self.assertEqual(sc_judge_no["tp_known"], 0)
+
+        sc_judge_yes, _ = asyncio.run(
+            score_real_pr_case(
+                "v05_test",
+                case,
+                [far_finding],
+                judge_client=_make_fake_judge(True),
+                judge_model="judge-test",
+            )
+        )
+        self.assertEqual(judge_calls["count"], 2)
+        self.assertEqual(sc_judge_yes["tp_known"], 1)
+
+        # 5. collector extract_keywords 也会过滤 trailer、diff 头、仓库名与路径片段
+        extracted = extract_keywords(
+            "Fix netrc loading\nCo-authored-by: pre-commit-ci[bot] <123+bot@users.noreply.github.com>\n"
+            "diff --git a/aiohttp/client.py b/aiohttp/client.py\n+ if _trust_env and netrc:\n",
+            repo_slug="aio-libs/aiohttp",
+            file_paths=["aiohttp/client.py"],
+        )
+        for noise in ("aiohttp", "client", "authored", "bot", "users", "noreply", "github", "com", "diff"):
+            self.assertNotIn(noise, extracted)
+        self.assertIn("netrc", extracted)
+        self.assertIn("_trust_env", extracted)
+
+    def test_failed_and_review_error_cases_excluded_from_aggregation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fixture = _build_realistic_repo(tmp_path)
+            cases = [
+                c.to_dict()
+                for c in collect_from_local_repo(
+                    fixture["repo"],
+                    "demo/sample",
+                    since="2026-06-01",
+                    intro_since="2026-06-01",
+                    max_bugs=10,
+                    max_clean=10,
+                    seed=7,
+                )
+            ]
+            ds_path = tmp_path / "dev.json"
+            ds_path.write_text(json.dumps(cases, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            clean_shas = sorted(fixture["clean_shas"])
+            crash_clean_sha, flagged_clean_sha = clean_shas[0], clean_shas[1]
+
+            async def _flaky_backend(wt, case, hub, settings, tracer, registry, kb):
+                sha = case["head_sha"]
+                if sha == crash_clean_sha:
+                    # 干净 PR 抛异常：不得按 findings=[] 压低 clean_pr_fpr
+                    raise RuntimeError("simulated api crash")
+                if sha == flagged_clean_sha:
+                    # 另一条正常干净 PR 报误报 -> 剔除异常用例后 clean_pr_fpr 应为 1.0 而非 0.5
+                    return (
+                        [{"file": "pkg/metrics.py", "line": 5, "claim": "false positive"}],
+                        {"review_errors": [], "verifier_errors": []},
+                    )
+                if sha == fixture["bug_b_sha"]:
+                    # Bug B 审查者失败：应被剔除而非按 FN 记入有效用例
+                    return [], {"review_errors": ["reviewer:correctness failed"], "failed_concerns": ["correctness"]}
+                # Bug A 正常命中
+                return (
+                    [
+                        {
+                            "file": "pkg/client.py",
+                            "line": 9,
+                            "claim": "socket.connect in fetch lacks settimeout and close",
+                        }
+                    ],
+                    {"review_errors": [], "verifier_errors": ["verifier:f-001 timeout"]},
+                )
+
+            register_backend("test_flaky_s0", _flaky_backend)
+            out_dir = tmp_path / "flaky_out"
+            payload = asyncio.run(
+                run_real_pr_eval(
+                    dataset_path=ds_path,
+                    repo_overrides={"demo/sample": fixture["repo"]},
+                    variants=["test_flaky_s0"],
+                    repeats=1,
+                    force_mock=True,
+                    out_dir=out_dir,
+                )
+            )
+            st = payload["stats"]["test_flaky_s0"]
+            # 共 4 条用例，2 条失败被剔除，有效用例 2 条（1 Bug 命中 + 1 Clean 误报）
+            self.assertEqual(st["total_cases_total"], 4)
+            self.assertEqual(st["valid_cases_total"], 2)
+            self.assertEqual(st["failed_cases_total"], 2)
+            self.assertEqual(len(st["failed_case_ids"]), 2)
+            self.assertEqual(st["case_errors_total"], 1)
+            self.assertEqual(st["review_errors_total"], 1)
+            self.assertEqual(st["verifier_errors_total"], 1)
+            self.assertAlmostEqual(st["clean_pr_fpr_mean"], 1.0)
+            self.assertAlmostEqual(st["known_bug_recall_mean"], 1.0)
+            report_md = (out_dir / "s0_report.md").read_text(encoding="utf-8")
+            self.assertIn("失败用例已从主指标剔除", report_md)
 
 
 if __name__ == "__main__":

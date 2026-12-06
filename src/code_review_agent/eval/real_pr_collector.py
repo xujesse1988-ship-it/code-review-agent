@@ -60,14 +60,44 @@ CLEAN_EXCLUDE_RE = re.compile(
 
 STOPWORDS = frozenset(
     {
-        "the", "and", "for", "with", "when", "from", "that", "this", "into", "only",
-        "not", "are", "was", "were", "have", "has", "had", "does", "did", "can",
-        "will", "should", "use", "using", "used", "make", "avoid", "ensure", "fix",
-        "fixes", "fixed", "bug", "issue", "error", "code", "file", "line", "call",
-        "return", "none", "true", "false", "self", "cls", "def", "class", "import",
-        "python", "pr", "commit", "revert", "change", "update", "add", "remove",
+        "the", "and", "for", "with", "without", "when", "where", "from", "that", "this",
+        "into", "only", "also", "more", "some", "each", "all", "non", "not", "are", "was",
+        "were", "have", "has", "had", "does", "did", "can", "will", "should", "use",
+        "using", "used", "make", "avoid", "ensure", "fix", "fixes", "fixed", "bug",
+        "issue", "issues", "error", "errors", "code", "file", "files", "line", "lines",
+        "call", "calls", "called", "return", "none", "true", "false", "self", "cls",
+        "def", "class", "import", "python", "pr", "commit", "commits", "revert", "reverts",
+        "change", "update", "add", "remove", "its", "one", "they", "same", "other",
+        "still", "again", "instead", "otherwise", "never", "after", "run", "handling",
+        # commit trailers / git / email / url noise
+        "co", "authored", "signed", "off", "reviewed", "acked", "tested", "reported",
+        "suggested", "helped", "bot", "pre", "users", "noreply", "github", "gitlab",
+        "com", "org", "net", "http", "https", "www", "git", "diff", "index", "dev",
+        "null", "merge", "pull", "branch", "cherry", "picked",
+        # generic python types / identifiers / path names
+        "bool", "str", "int", "float", "bytes", "list", "dict", "set", "tuple", "any",
+        "object", "type", "types", "data", "value", "values", "item", "items", "key",
+        "keys", "name", "names", "args", "kwargs", "result", "results", "res", "ret",
+        "get", "put", "del", "len", "new", "old", "init", "test", "tests", "check",
+        "checks", "pass", "raise", "except", "try", "finally", "else", "elif", "while",
+        "yield", "async", "await", "lambda", "default", "optional", "union", "var",
+        "obj", "tmp", "err", "exc", "msg", "info", "debug", "warn", "warning",
+        "lib", "src", "core", "utils", "base", "abc", "internal", "_internal", "common",
+        "helper", "helpers",
     }
 )
+
+COMMIT_TRAILER_RE = re.compile(
+    r"^\s*(?:co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|"
+    r"reported-by|suggested-by|helped-by|fixes|closes|resolves|see-also)\s*:.*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+EMAIL_OR_URL_RE = re.compile(r"<[^>]+>|https?://\S+", re.IGNORECASE)
+DIFF_HEADER_RE = re.compile(
+    r"^(?:diff --git .*|index [0-9a-f]+\.\.[0-9a-f]+.*|--- .*|\+\+\+ .*|@@ .* @@)$",
+    re.MULTILINE,
+)
+HEX_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
 CONCERN_RULES: dict[str, tuple[str, ...]] = {
     "security": (
@@ -133,12 +163,35 @@ def infer_concerns(text: str, files: list[str]) -> list[str]:
     return matched
 
 
-def extract_keywords(text: str, *, limit: int = 12) -> list[str]:
-    """从修复提交描述与 diff 摘录中提取代表性技术关键词，用于确定性初筛。"""
-    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", text.lower())
+def extract_keywords(
+    text: str,
+    *,
+    limit: int = 12,
+    repo_slug: str = "",
+    file_paths: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """从修复提交描述与 diff 摘录中提取代表性技术关键词（剔除 trailer、diff 头、仓库名与路径片段）。"""
+    cleaned = COMMIT_TRAILER_RE.sub(" ", text)
+    cleaned = EMAIL_OR_URL_RE.sub(" ", cleaned)
+    cleaned = DIFF_HEADER_RE.sub(" ", cleaned)
+
+    excluded: set[str] = set(STOPWORDS)
+    if repo_slug:
+        for tok in re.findall(r"[a-z0-9_]+", repo_slug.lower().replace("-", "_").replace("/", "_")):
+            excluded.add(tok)
+    for fp in file_paths:
+        norm = str(fp).replace("\\", "/").lower()
+        for part in norm.split("/"):
+            if not part:
+                continue
+            excluded.add(part)
+            if part.endswith(".py"):
+                excluded.add(part[:-3])
+
+    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", cleaned.lower())
     counts: Counter[str] = Counter()
     for tok in tokens:
-        if tok in STOPWORDS or tok.isdigit():
+        if tok in excluded or tok.isdigit() or HEX_SHA_RE.match(tok):
             continue
         counts[tok] += 1
     return [tok for tok, _ in counts.most_common(limit)]
@@ -504,7 +557,11 @@ def collect_from_local_repo(
                 pr_title, pr_body = fetched
 
         fix_excerpt = _fix_diff_excerpt(repo_path, meta["base_sha"], sha, overlapping_files)
-        keywords = extract_keywords(f"{subject} {meta['body']} {fix_excerpt}")
+        keywords = extract_keywords(
+            f"{subject}\n{meta['body']}\n{fix_excerpt}",
+            repo_slug=repo_slug,
+            file_paths=overlapping_files,
+        )
         concerns = infer_concerns(f"{subject} {meta['body']} {pr_title}", overlapping_files)
         slug_safe = repo_slug.replace("/", "__")
         pr_tag = f"pr{intro_meta['pr_number']}" if intro_meta["pr_number"] else "commit"

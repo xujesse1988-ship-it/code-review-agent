@@ -152,6 +152,7 @@ class ReviewTracer:
         self.v05_reviewed_files: list[str] = []
         self.v05_unreviewed_files: list[dict[str, str]] = []
         self.v05_concerns_run: list[str] = []
+        self.v05_failed_concerns: list[str] = []
         self.v05_t4_downgraded_count: int = 0
         self.v05_t4_missing_evidence_count: int = 0
         self.v05_t4_missing_trigger_count: int = 0
@@ -159,6 +160,7 @@ class ReviewTracer:
         self.v05_verifier_confirmed: int = 0
         self.v05_verifier_refuted: int = 0
         self.v05_verifier_uncertain: int = 0
+        self.v05_verifier_errors: int = 0
         self.v05_rejected_audit_pool: list[dict[str, Any]] = []
 
         self._langfuse_client = self._init_langfuse()
@@ -364,10 +366,12 @@ class ReviewTracer:
         reviewed_files: list[str] | tuple[str, ...],
         unreviewed_files: list[dict[str, str]] | tuple[dict[str, str], ...],
         concerns_run: list[str] | tuple[str, ...] = (),
+        failed_concerns: list[str] | tuple[str, ...] = (),
     ) -> None:
         self.v05_reviewed_files = list(reviewed_files)
         self.v05_unreviewed_files = [dict(x) for x in unreviewed_files]
         self.v05_concerns_run = list(concerns_run)
+        self.v05_failed_concerns = list(failed_concerns)
 
     def record_v05_t4_downgrade(
         self,
@@ -399,7 +403,12 @@ class ReviewTracer:
         candidate: dict[str, Any],
         verdict: str,
         rationale: str = "",
+        *,
+        error: str | None = None,
     ) -> None:
+        if error:
+            self.v05_verifier_errors += 1
+            return
         self.v05_verifier_total += 1
         norm = str(verdict or "uncertain").strip().lower()
         if norm == "confirmed":
@@ -436,6 +445,12 @@ class ReviewTracer:
         if self.v05_verifier_total <= 0:
             return 0.0
         return round(self.v05_verifier_refuted / self.v05_verifier_total, 4)
+
+    @property
+    def v05_verifier_uncertain_rate(self) -> float:
+        if self.v05_verifier_total <= 0:
+            return 0.0
+        return round(self.v05_verifier_uncertain / self.v05_verifier_total, 4)
 
     @property
     def cached_prompt_tokens(self) -> int:
@@ -592,6 +607,7 @@ class ReviewTracer:
             "v05_reviewed_files_count": len(self.v05_reviewed_files),
             "v05_unreviewed_files_count": len(self.v05_unreviewed_files),
             "v05_concerns_run": list(self.v05_concerns_run),
+            "v05_failed_concerns": list(self.v05_failed_concerns),
             "v05_t4_downgraded_count": self.v05_t4_downgraded_count,
             "v05_t4_missing_evidence_count": self.v05_t4_missing_evidence_count,
             "v05_t4_missing_trigger_count": self.v05_t4_missing_trigger_count,
@@ -599,7 +615,9 @@ class ReviewTracer:
             "v05_verifier_confirmed": self.v05_verifier_confirmed,
             "v05_verifier_refuted": self.v05_verifier_refuted,
             "v05_verifier_uncertain": self.v05_verifier_uncertain,
+            "v05_verifier_errors": self.v05_verifier_errors,
             "v05_verifier_refutation_rate": self.v05_verifier_refutation_rate,
+            "v05_verifier_uncertain_rate": self.v05_verifier_uncertain_rate,
             "v05_rejected_audit_pool_count": len(self.v05_rejected_audit_pool),
         }
 

@@ -228,6 +228,15 @@ def _is_retryable_provider_error(exc: BaseException) -> bool:
     return False
 
 
+def _is_unsupported_response_format_error(err_lower: str) -> bool:
+    """仅当 400 错误明确指向 response_format / json_object 不受支持时才降级关闭 JSON 模式。"""
+    if "response_format" in err_lower:
+        return True
+    return "json_object" in err_lower and any(
+        kw in err_lower for kw in ("not support", "unsupported", "invalid", "unrecognized")
+    )
+
+
 def load_model_acceptance_stats(feedback_dir: str | Path | None) -> dict[str, dict[str, Any]]:
     """
     Phase 4：加载由数据飞轮持久化的各模型线上真实采纳率/误报率统计（`feedback/model_performance.json`）。
@@ -623,12 +632,14 @@ class ModelRouter:
                             _NO_CUSTOM_TEMPERATURE_MODELS.add(ep.model)
                             kwargs.pop("temperature", None)
                             continue
-                        if "response_format" in kwargs:
+                        if "response_format" in kwargs and _is_unsupported_response_format_error(err_lower):
                             _NO_JSON_OBJECT_MODELS.add(ep.model)
                             kwargs.pop("response_format", None)
                             continue
                         raise
-            except BaseException as exc:
+            except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                raise
+            except Exception as exc:
                 last_exc = exc
                 if not _is_retryable_provider_error(exc):
                     raise
@@ -813,6 +824,19 @@ class V05ModelRouter:
         self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
         self._clients: dict[tuple[str | None, str | None, float], Any] = {}
         self.endpoints: dict[str, ModelEndpoint] = self._build_v05_endpoints(settings)
+        if self.heterogeneous_verifier:
+            rv = self.endpoints["reviewer"]
+            vf = self.endpoints["verifier"]
+            if not self.is_heterogeneous:
+                raise ModelRouterError(
+                    f"heterogeneous_verifier=True 但未能解析到异构验证端点："
+                    f"reviewer={rv.model} ({rv.provider}), verifier={vf.model} ({vf.provider})。"
+                    "请显式配置不同的 V05_VERIFIER_* 或异构的 CRITIC_PRIMARY_* / HUNTER_PRIMARY_*。"
+                )
+            if not self.use_mock and self._client_factory is None and not vf.is_available:
+                raise ModelRouterError(
+                    f"heterogeneous_verifier=True 但异构验证端点 {vf.model} ({vf.provider}) 未配置可用 API Key。"
+                )
 
     @staticmethod
     def _spec_configured(spec: RoleModelSpec) -> bool:
@@ -863,7 +887,7 @@ class V05ModelRouter:
         cp_ep = self._from_spec(
             "verifier",
             settings.critic_primary,
-            settings.fast_llm_model or settings.llm_model,
+            settings.llm_model,
             settings.openai_api_key,
             settings.openai_base_url,
             mock_provider="mock_strong_alt",
@@ -1013,12 +1037,14 @@ class V05ModelRouter:
                             _NO_CUSTOM_TEMPERATURE_MODELS.add(ep.model)
                             kwargs.pop("temperature", None)
                             continue
-                        if "response_format" in kwargs:
+                        if "response_format" in kwargs and _is_unsupported_response_format_error(err_lower):
                             _NO_JSON_OBJECT_MODELS.add(ep.model)
                             kwargs.pop("response_format", None)
                             continue
                         raise
-            except BaseException as exc:
+            except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                raise
+            except Exception as exc:
                 last_exc = exc
                 if not _is_retryable_provider_error(exc) or attempt + 1 >= attempts:
                     raise ModelRouterError(

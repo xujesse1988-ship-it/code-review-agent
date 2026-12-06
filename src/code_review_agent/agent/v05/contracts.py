@@ -57,12 +57,14 @@ class VerificationResult:
     verdict: str = "uncertain"  # "confirmed" | "refuted" | "uncertain"
     evidence_tier: str = "T4"   # "T1" | "T2" | "T3" | "T4"
     rationale: str = ""
+    error: str | None = None    # 非空表示验证调用或输出解析失败，与模型真实给出的 uncertain 区分
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "verdict": self.verdict,
             "evidence_tier": self.evidence_tier,
             "rationale": self.rationale,
+            "error": self.error,
         }
 
 
@@ -152,7 +154,7 @@ class Finding:
 @dataclass(frozen=True)
 class UnreviewedFile:
     path: str
-    reason: str  # "unsupported_language" | "diff_error" | "budget_exceeded"
+    reason: str  # "unsupported_language" | "diff_error" | "budget_exceeded" | "reviewer_failed" | "partial_reviewer_failed:..."
 
     def to_dict(self) -> dict[str, str]:
         return {"path": self.path, "reason": self.reason}
